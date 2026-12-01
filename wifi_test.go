@@ -110,7 +110,7 @@ func (b *twoWayBackend) Connect(addr string) (string, error) {
 
 func testServer(t *testing.T, be Backend) *Server {
 	t.Helper()
-	return &Server{cat: testCatalog(t), be: be, token: "t", host: "127.0.0.1:1", log: newActivityLog()}
+	return &Server{cats: []*Catalog{testCatalog(t)}, be: be, token: "t", host: "127.0.0.1:1", log: newActivityLog()}
 }
 
 func TestSameTabletOverUSBAndWifi(t *testing.T) {
