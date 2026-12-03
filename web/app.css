@@ -31,22 +31,16 @@ body {
   font: 400 var(--s0)/1.5 var(--sans);
 }
 
-/* Three columns: tablet panel (sticky) | safe to remove | kept and turned off */
+/* One column under the top bar. */
 .page {
-  max-width: 1320px;
+  max-width: 1200px;
   margin: 0 auto;
-  padding: 32px 24px 140px;
-  display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  column-gap: 48px;
-  align-items: start;
+  padding: 28px 24px 40px;
 }
-
-.page > .demo { grid-column: 1 / -1; }
 
 main { min-width: 0; }
 
-#lists:not([hidden]), .two-col:not([hidden]) {
+.two-col:not([hidden]), .two-col-lists {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   column-gap: 40px;
@@ -71,28 +65,42 @@ p { margin: 0; }
 
 /* ---------- Demo note ---------- */
 .demo {
-  border: 2px solid var(--ink);
-  padding: 8px 12px;
-  margin-bottom: 28px;
+  margin: 0;
+  padding: 6px 16px;
+  text-align: center;
+  background: var(--ink);
+  color: var(--paper-light);
   font-size: var(--s-1);
+  font-weight: 700;
 }
 
-/* ---------- Device header ---------- */
-/* The tablet panel stays in view while the app lists scroll. */
-.device {
+/* ---------- Top bar: the tablet, the tabs, help ---------- */
+.topbar {
   position: sticky;
-  top: 24px;
-  display: grid;
-  gap: 18px;
-  align-content: start;
-  max-height: calc(100vh - 110px);
-  overflow-y: auto;
-  padding-bottom: 8px;
+  top: 0;
+  z-index: 5;
+  background: var(--paper);
+  border-bottom: 2px solid var(--ink);
 }
 
-.device .tablet { width: 150px; }
-.device .tablet { padding: 9px 9px 28px; }
-.device .back-button { bottom: 10px; }
+.topbar-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 12px 24px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "who links" "tabs tabs";
+  gap: 10px 24px;
+  align-items: center;
+}
+
+.who { grid-area: who; display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.who-icon { width: 22px; height: 30px; flex: none; }
+.who-text { min-width: 0; }
+.who h1 { font-size: var(--s1); line-height: 1.15; }
+.topbar .help-links { grid-area: links; }
+
+.tabs { grid-area: tabs; display: flex; gap: 4px; overflow-x: auto; margin-bottom: -2px; }
 
 /* A drawing of the C69: thin bezel, wider chin with the Back button. */
 .tablet {
@@ -142,16 +150,13 @@ p { margin: 0; }
   border-radius: 4px;
 }
 
-.device-info { padding-top: 4px; }
-
 .device-meta {
-  margin-top: 8px;
   color: var(--muted);
+  font-size: var(--s-1);
 }
 
 /* Connection line: filled dot when the tablet is connected. */
 .conn {
-  margin-top: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -170,15 +175,14 @@ p { margin: 0; }
 .conn.on #connText { font-weight: 700; }
 
 .conn-refresh {
-  margin-left: auto;
   font-size: var(--s-1);
   padding: 4px 2px;
 }
 
-.sleep-status { margin-top: 10px; }
+.sleep-status { font-size: var(--s-1); }
 .sleep-status.bad { color: var(--warn); }
 
-.play-status { margin-top: 6px; display: grid; gap: 8px; justify-items: start; }
+.play-status { display: grid; gap: 10px; justify-items: start; }
 .play-status p { margin: 0; }
 .play-status.off > p:first-child { color: var(--muted); }
 .play-install { display: grid; gap: 8px; justify-items: start; }
@@ -189,7 +193,6 @@ p { margin: 0; }
 
 /* ---------- Sleep picture form ---------- */
 .picture {
-  margin-top: 20px;
   display: grid;
   gap: 10px;
   justify-items: start;
@@ -258,14 +261,7 @@ p { margin: 0; }
 
 .outline-button:disabled { color: var(--muted); border-color: var(--rule); cursor: default; }
 
-.restart {
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--rule);
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-}
+.card-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 
 .text-button {
   font: 400 var(--s0)/1 var(--sans);
@@ -347,12 +343,52 @@ p { margin: 0; }
 .help-home { display: inline-block; border-radius: 10px; }
 .help-home:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
-.unsupported {
-  border: 2px solid var(--warn);
-  color: var(--warn);
+/* ---------- Banners: warnings above every tab, each with its fix ---------- */
+.banners:not([hidden]) { display: grid; gap: 10px; margin-bottom: 24px; }
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--paper-light);
   padding: 10px 14px;
-  margin-bottom: 32px;
 }
+
+.banner p { flex: 1 1 32ch; }
+.banner .text-button { padding: 4px 0; }
+.banner.warn { border-width: 3px; border-style: double; }
+.fold .banner { margin: 12px 0 4px; font-size: var(--s-1); }
+
+/* ---------- Debloat summary ---------- */
+.summary {
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper-light);
+  padding: 22px 24px;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  margin-bottom: 36px;
+}
+
+.summary h2 { font-size: var(--s2); line-height: 1.15; }
+.summary-text { color: var(--muted); max-width: 70ch; }
+.summary-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+
+/* Folded sections: unreviewed apps, always kept */
+.fold { border-top: 2px solid var(--ink); margin-bottom: 28px; }
+.fold > summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font: 600 var(--s1)/1.25 var(--serif);
+  list-style-position: inside;
+}
+
+.google { margin-top: 12px; }
 
 /* ---------- App lists ---------- */
 .group { margin-bottom: 44px; }
@@ -397,6 +433,34 @@ p { margin: 0; }
   font-style: italic;
 }
 
+/* Right side of a row: the state in words, then the action. */
+.row-act { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
+.row-state { font-size: var(--s-1); color: var(--muted); }
+.row-act .text-button { font-size: var(--s-1); padding: 6px 0; }
+
+.pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: var(--s-1);
+  font-weight: 700;
+  cursor: pointer;
+  background: var(--paper-light);
+}
+
+.pick input { width: 18px; height: 18px; accent-color: var(--ink); margin: 0; }
+.pick:has(input:checked) { background: var(--ink); color: var(--paper-light); }
+.pick:has(input:checked) input { accent-color: var(--paper-light); }
+.pick:has(input:disabled) { border-color: var(--rule); color: var(--muted); cursor: default; }
+.pick.danger { border-color: var(--warn); color: var(--warn); }
+.pick.danger:has(input:checked) { background: var(--warn); color: var(--paper-light); }
+
+.tag-unreviewed { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--warn); color: var(--warn); border-radius: 3px; font-size: 0.75em; font-weight: 400; white-space: nowrap; }
+.row.empty { display: block; color: var(--muted); font-size: var(--s-1); }
+
 .row.locked { color: var(--muted); }
 .row.locked .row-name { color: var(--ink); }
 
@@ -419,36 +483,6 @@ p { margin: 0; }
 
 .row.problem .row-why { color: var(--warn); }
 
-/* Switch: filled ink when the app is installed. */
-.switch {
-  position: relative;
-  width: 50px;
-  height: 28px;
-  border-radius: 14px;
-  border: 2px solid var(--ink);
-  background: var(--paper-light);
-  cursor: pointer;
-  padding: 0;
-  flex: none;
-}
-
-.switch::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--ink);
-  transition: transform 120ms ease-out;
-}
-
-.switch[aria-checked="true"] { background: var(--ink); }
-.switch[aria-checked="true"]::after { background: var(--paper-light); transform: translateX(22px); }
-.switch:disabled { border-color: var(--rule); cursor: default; }
-.switch:disabled::after { background: var(--rule); }
-
 /* ---------- Result after applying ---------- */
 .result {
   border: 2px solid var(--ink);
@@ -463,29 +497,65 @@ p { margin: 0; }
 .result ul { margin: 0; padding-left: 20px; }
 .result .bad { color: var(--warn); }
 
-/* ---------- Section switcher: Debloat, Apps, Files ---------- */
-.views {
-  margin-top: 14px;
-  display: flex;
-  gap: 18px;
-}
-
+/* ---------- Tabs: Debloat, Apps, Files, Tablet ---------- */
 .view-link {
   font: 400 var(--s0)/1 var(--sans);
   color: var(--muted);
   background: none;
-  border: 0;
-  padding: 6px 0;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  border: 2px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  padding: 10px 18px 12px;
   cursor: pointer;
+  white-space: nowrap;
 }
+
+.view-link:hover { color: var(--ink); }
 
 .view-link[aria-current="page"] {
   color: var(--ink);
   font-weight: 700;
-  text-decoration-thickness: 2px;
+  background: var(--paper-light);
+  border-color: var(--ink);
+  box-shadow: 0 2px 0 var(--paper-light);
 }
+
+/* ---------- Tablet tab ---------- */
+.tablet-grid:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 380px) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.tablet-side { display: grid; gap: 20px; }
+
+.card {
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper-light);
+  padding: 20px 22px;
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  align-content: start;
+}
+
+.card h2 { font-size: var(--s1); }
+.tablet-card { justify-items: center; }
+.tablet-card .tablet { width: 200px; }
+.tablet-card .picture, .tablet-card #noPicture { justify-self: stretch; }
+.tablet:not(.can-drop) .screen { cursor: default; }
+.tablet.generic { border-style: dashed; }
+.tablet.generic .back-button { display: none; }
+.add-out { display: grid; gap: 10px; justify-self: stretch; }
+.add-out pre { margin: 0; max-height: 260px; overflow: auto; padding: 10px; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; font: 12px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Review dialog: unreviewed apps */
+.risky { display: grid; gap: 10px; border-top: 2px solid var(--warn); padding-top: 12px; }
+.check.ack { font-weight: 700; }
+.confirm-label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.confirm-input { font: 700 var(--s0)/1.2 ui-monospace, "SF Mono", Consolas, monospace; width: 10ch; padding: 6px 8px; border: 2px solid var(--ink); border-radius: 6px; background: var(--paper); color: var(--ink); }
 
 /* ---------- Apps and Files ---------- */
 .drop {
@@ -576,9 +646,6 @@ button.file-name::before { border-top-width: 3px; }
 
 /* ---------- Help and logs: small underlined text ---------- */
 .help-links {
-  margin-top: 20px;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -591,7 +658,6 @@ button.file-name::before { border-top-width: 3px; }
 .copy-note { color: var(--muted); }
 .copy-note.bad { color: var(--warn); }
 
-.help-links + .credit { margin-top: 12px; }
 
 /* ---------- Activity: live log in a side panel ---------- */
 .activity {
@@ -663,11 +729,11 @@ button.file-name::before { border-top-width: 3px; }
   body.activity-open .bar { right: 460px; }
 }
 
-/* ---------- Credit ---------- */
-/* Sits at the bottom of the tablet panel, on one line. */
+/* ---------- Credit: a small footer ---------- */
 .credit {
-  margin-top: 20px;
-  padding-top: 16px;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px 24px 110px;
   border-top: 1px solid var(--rule);
   display: flex;
   flex-wrap: wrap;
@@ -679,7 +745,7 @@ button.file-name::before { border-top-width: 3px; }
 }
 
 .credit a { color: var(--ink); text-underline-offset: 3px; }
-.credit .app-version { flex-basis: 100%; margin: 0; }
+.credit .app-version { margin: 0; }
 
 /* The studio name in its own typeface. */
 .credit .tekki {
@@ -712,7 +778,7 @@ button.file-name::before { border-top-width: 3px; }
 }
 
 .bar-inner {
-  max-width: 1320px;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 12px 24px;
   display: flex;
@@ -758,30 +824,27 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 
 @media (prefers-reduced-motion: reduce) {
   .flash::after { animation: none; }
-  .switch::after { transition: none; }
 }
 
 /* ---------- Narrower screens ---------- */
 
-/* Two columns: tablet panel | one list column */
-@media (max-width: 1100px) {
-  #lists:not([hidden]), .two-col:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+/* One list column */
+@media (max-width: 1000px) {
+  .two-col:not([hidden]), .two-col-lists { grid-template-columns: minmax(0, 1fr); }
+  .tablet-grid:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* One column: everything stacks and nothing is sticky */
+/* Phones: the top bar stacks, tabs scroll sideways */
 @media (max-width: 760px) {
-  .page {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 24px 16px 140px;
-  }
-  .device {
-    position: static;
-    max-height: none;
-    overflow: visible;
-    margin-bottom: 40px;
-  }
-  .device .tablet { width: 160px; }
-  h1 { font-size: 28px; }
+  .page { padding: 20px 16px 40px; }
+  .topbar { position: static; }
+  .topbar-inner { padding: 10px 16px 0; grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "links" "tabs"; }
+  .view-link { padding: 9px 12px 11px; }
+  .summary { padding: 18px; }
+  .summary h2 { font-size: 26px; }
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .row-act { justify-content: space-between; white-space: normal; flex-wrap: wrap; }
+  .credit { padding: 16px 16px 120px; }
   .bar-inner { flex-wrap: wrap; gap: 8px 16px; padding: 12px 16px; }
   /* The activity panel becomes a sheet along the bottom. */
   .activity {

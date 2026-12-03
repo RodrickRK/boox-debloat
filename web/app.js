@@ -14,12 +14,13 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   status: null,
-  apps: null,      // { remove, disable, protected, google, googleAccount }
+  apps: null,      // { remove, disable, protected, google, unreviewed, googleAccount }
   keepGoogle: new Set(), // Google extras to keep when de-Googling
   pending: new Map(), // id -> action
   busy: false,
   picture: null,   // File
-  view: "debloat", // debloat | apps | files
+  choose: false,   // Debloat: the lists are open under the summary
+  view: "debloat", // debloat | apps | files | tablet
   path: "/sdcard", // folder shown under Files
   userApps: null,
 };
@@ -208,26 +209,38 @@ function renderDevice(status) {
   if (!connected) {
     $("deviceName").textContent = "Boox Debloat";
     show("deviceMeta", false);
-    show("sleepStatus", false);
-    show("playStatus", false);
-    show("pictureForm", false);
-    show("restartBox", false);
     show("views", false);
+    show("banners", false);
     return;
   }
-  show("restartBox", true);
-  // Wireless debugging needs Android 11 or later; the X6 has Android 8.1.
-  show("wifiBtn", !status.wifi && !status.demo && parseFloat(status.android) >= 11);
   show("views", true);
-  $("deviceName").textContent = status.name || status.model || "Android device";
+  $("deviceName").textContent = status.name || status.model || "Android tablet";
   const fw = (status.firmware.match(/(\d+\.\d+\.\d+)/) || [])[1] || status.firmware;
   const meta = $("deviceMeta");
-  meta.textContent = `Firmware ${fw}, Android ${status.android}`;
+  meta.textContent = fw ? `Firmware ${fw} · Android ${status.android}` : `Android ${status.android}`;
   meta.title = status.firmware; // full build name on hover
   show("deviceMeta", true);
-  // The sleep picture is set the Onyx way, so it's only offered on Onyx firmware.
-  show("pictureForm", status.supported && status.onyxExtras);
-  show("screenHint", !!status.onyxExtras && !state.picture);
+  renderTabletTab(status);
+}
+
+// The Tablet tab: only what this tablet's firmware supports.
+function renderTabletTab(status) {
+  const f = status.features || {};
+  const pic = f.sleepPicture;
+  // Wireless debugging needs Android 11 or later.
+  show("wifiBtn", !status.wifi && !status.demo && parseFloat(status.android) >= 11);
+  show("pictureForm", !!pic);
+  $("screen").style.aspectRatio = pic ? `${pic.width} / ${pic.height}` : "3 / 4";
+  $("tablet").classList.toggle("generic", !status.known);
+  $("tablet").classList.toggle("can-drop", !!pic);
+  show("screenHint", !!pic && !state.picture);
+  if (pic) $("fitLabel").textContent = `Fit to screen (${pic.width} × ${pic.height})`;
+  const note = $("noPicture");
+  note.hidden = !!pic;
+  note.textContent = status.known
+    ? `Setting a sleep picture from here isn't supported on the ${status.name}'s firmware.`
+    : "Sleep pictures are set differently on each firmware, so this tablet needs a reviewed list first.";
+  show("addTablet", !status.known);
 }
 
 // The line under the tablet's name: a dot, what's happening, and Refresh.
@@ -297,11 +310,6 @@ async function refreshStatus() {
     show("result", false);
     return;
   }
-  show("unsupported", !status.supported);
-  if (!status.supported) {
-    $("unsupported").textContent =
-      `This tool is made for the ${status.expected}. This device reports "${status.model}", so changes are turned off.`;
-  }
   const fresh = !was || was.state !== "device" || was.serial !== status.serial;
   if (fresh || !state.apps) await loadApps();
   if (fresh) loadView();
@@ -313,9 +321,10 @@ async function refreshStatus() {
 
 function showView(connected) {
   show("lists", connected && state.view === "debloat");
-  show("bar", connected && state.view === "debloat");
+  show("bar", connected && state.view === "debloat" && (state.choose || state.pending.size > 0));
   show("appsView", connected && state.view === "apps");
   show("filesView", connected && state.view === "files");
+  show("tabletView", connected && state.view === "tablet");
   for (const b of document.querySelectorAll(".view-link")) {
     if (b.dataset.view === state.view) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
@@ -327,16 +336,18 @@ function loadView() {
   if (state.view === "files") loadVolumes().then(() => loadFiles(state.path));
 }
 
+function goView(view) {
+  if (state.view === view) return;
+  state.view = view;
+  show("result", false);
+  const s = state.status;
+  showView(!!(token && s && s.adb && s.state === "device"));
+  loadView();
+  window.scrollTo({ top: 0 });
+}
+
 for (const b of document.querySelectorAll(".view-link")) {
-  b.addEventListener("click", () => {
-    if (state.view === b.dataset.view) return;
-    state.view = b.dataset.view;
-    show("result", false);
-    const s = state.status;
-    showView(!!(token && s && s.adb && s.state === "device"));
-    loadView();
-    window.scrollTo({ top: 0 });
-  });
+  b.addEventListener("click", () => goView(b.dataset.view));
 }
 
 const supportedNow = () => !!(state.status && state.status.supported);
@@ -937,25 +948,13 @@ async function loadApps() {
 
 const installed = (s) => s === "enabled" || s === "disabled";
 
-// What the switch shows: the app's state once pending changes are applied.
-function desiredOn(app) {
-  const a = state.pending.get(app.id);
-  if (a === "remove" || a === "disable") return false;
-  if (a === "restore" || a === "enable") return true;
-  return app.state === "enabled" || (app.state === "disabled" && app._group === "remove");
-}
+const can = () => !!(state.status && state.status.supported);
+const canRemoveNow = () => can() && !!state.status.canRemove;
+const features = () => (state.status && state.status.features) || {};
 
-function toggle(app) {
-  const on = desiredOn(app);
-  state.pending.delete(app.id);
-  if (app._group === "remove") {
-    if (on && installed(app.state)) state.pending.set(app.id, "remove");
-    if (!on && app.state === "removed") state.pending.set(app.id, "restore");
-  } else if (app._group === "disable") {
-    if (on && app.state === "enabled") state.pending.set(app.id, "disable");
-    if (!on && app.state === "disabled") state.pending.set(app.id, "enable");
-    if (!on && app.state === "removed") state.pending.set(app.id, "restore");
-  }
+// Queues or unqueues one change. Pressing it again undoes it.
+function setPending(id, action, on) {
+  if (on) state.pending.set(id, action); else state.pending.delete(id);
   render();
 }
 
@@ -966,88 +965,181 @@ const pendingText = {
   enable: "Will be turned on",
 };
 
+const stateText = { enabled: "Installed", disabled: "Turned off", removed: "Removed", missing: "Not on this firmware" };
+
+// A checkbox like "Remove" or "Turn off". Ticked means the change is queued.
+function pickBox(app, action, label) {
+  const box = el("input", {
+    type: "checkbox",
+    checked: state.pending.get(app.id) === action,
+    disabled: !canRemoveNow(),
+    onchange: (e) => setPending(app.id, action, e.target.checked),
+  });
+  return el("label", { class: "pick" + (app._group === "unreviewed" ? " danger" : "") }, box, label);
+}
+
+// A one-tap "Bring back" or "Turn on" that turns into Undo once queued.
+function backButton(app, action, label) {
+  const queued = state.pending.get(app.id) === action;
+  return el("button", {
+    type: "button",
+    class: "text-button",
+    disabled: !can(),
+    onclick: () => setPending(app.id, action, !queued),
+  }, queued ? "Undo" : label);
+}
+
 function appRow(app) {
-  const supported = state.status && state.status.supported;
   const pending = state.pending.get(app.id);
-  const lines = [
-    el("span", { class: "row-name" }, app.name),
-    el("span", { class: "row-why" }, app.why),
-    el("span", { class: "row-id" }, app.id),
-  ];
+  const lines = [el("span", { class: "row-name" }, app.name,
+    app._group === "unreviewed" ? el("span", { class: "tag-unreviewed" }, "Not reviewed") : null)];
+  if (app._group !== "unreviewed") lines.push(el("span", { class: "row-why" }, app.why));
+  if (app.name !== app.id) lines.push(el("span", { class: "row-id" }, app.id));
   if (pending) lines.push(el("span", { class: "row-pending" }, pendingText[pending]));
   const text = el("div", { class: "row-text" }, ...lines);
+  const act = (...kids) => el("div", { class: "row-act" }, el("span", { class: "row-state" }, stateText[app.state] || app.state), ...kids);
 
   if (app.state === "missing") {
-    return el("li", { class: "row missing" }, text, el("span", { class: "lock" }, "Not on this firmware"));
+    return el("li", { class: "row missing" }, text, act());
   }
 
   if (app._group === "protected") {
     const problem = app.state === "removed" || app.state === "disabled";
-    if (!problem) return el("li", { class: "row locked" }, text, el("span", { class: "lock" }, "Kept"));
-    const action = app.state === "removed" ? "restore" : "enable";
-    const queued = state.pending.has(app.id);
-    const btn = el("button", {
-      type: "button",
-      class: "text-button",
-      disabled: !supported,
-      onclick: () => {
-        if (queued) state.pending.delete(app.id); else state.pending.set(app.id, action);
-        render();
-      },
-    }, queued ? "Undo" : "Bring back");
-    return el("li", { class: "row problem" }, text, btn);
+    if (!problem) return el("li", { class: "row locked" }, text, act());
+    return el("li", { class: "row problem" }, text,
+      act(backButton(app, app.state === "removed" ? "restore" : "enable", app.state === "removed" ? "Bring back" : "Turn on")));
   }
 
-  const on = desiredOn(app);
-  const sw = el("button", {
-    type: "button",
-    class: "switch",
-    role: "switch",
-    "aria-checked": String(on),
-    "aria-label": `${app.name} ${app._group === "disable" ? "turned on" : "installed"}`,
-    disabled: !supported,
-    onclick: () => toggle(app),
-  });
-  return el("li", { class: "row" }, text, sw);
+  if (app.state === "removed") {
+    return el("li", { class: "row" }, text, act(backButton(app, "restore", "Bring back")));
+  }
+  if (app._group === "disable") {
+    if (app.state === "disabled") return el("li", { class: "row" }, text, act(backButton(app, "enable", "Turn on")));
+    return el("li", { class: "row" }, text, act(pickBox(app, "disable", "Turn off")));
+  }
+  const label = app._group === "unreviewed" ? "Remove anyway" : "Remove";
+  return el("li", { class: "row" }, text, act(pickBox(app, "remove", label)));
+}
+
+const countOf = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// The card at the top of Debloat: what can go, in one sentence, and one tap.
+function renderSummary(remove, disable, unrev) {
+  const st = state.status || {};
+  const canGo = remove.filter((a) => installed(a.state));
+  const canOff = disable.filter((a) => a.state === "enabled");
+  const gone = remove.filter((a) => a.state === "removed");
+  let title, text;
+  if (!st.canRemove) {
+    title = `Android ${st.android || ""} can't remove apps without root.`;
+    text = "You can still look through the lists, install apps and manage files.";
+  } else if (canGo.length || canOff.length) {
+    const parts = [];
+    if (canGo.length) parts.push(`${countOf(canGo.length, "app", "apps")} can be removed`);
+    if (canOff.length) parts.push(`${canOff.length} can be turned off`);
+    title = parts.join(" · ") + ".";
+    text = st.known
+      ? "Everything here was checked on a real tablet. Nothing you use is touched, and every app can be brought back."
+      : "These are standard Android extras that are safe on any tablet. This tablet isn't reviewed yet, so its own apps are under Unreviewed.";
+  } else {
+    title = gone.length ? `All ${countOf(gone.length, "safe app is", "safe apps are")} already removed.` : "Nothing to remove on this tablet.";
+    text = st.known ? "The tablet is already clean." : "This tablet isn't reviewed yet, so only standard Android extras are offered. Its own apps are under Unreviewed.";
+  }
+  if (st.strict) text += " This is Android " + st.android + ": removing unreviewed apps needs extra confirmation, because bringing them back may need a factory reset.";
+  $("summaryTitle").textContent = title;
+  $("summaryText").textContent = text;
+  const btn = $("summaryRemove");
+  btn.hidden = !st.canRemove || canGo.length === 0;
+  btn.disabled = !canRemoveNow() || state.busy;
+  btn.textContent = `Review and remove ${canGo.length}`;
+  $("chooseApps").textContent = state.choose ? "Hide the lists" : "Choose apps";
+  $("chooseApps").setAttribute("aria-expanded", String(state.choose));
+  if (unrev.length && !st.known) $("chooseApps").textContent = state.choose ? "Hide the lists" : "Choose apps and see unreviewed";
+}
+
+// Warnings above every tab, each with its fix.
+function renderBanners() {
+  const box = $("banners");
+  const st = state.status || {};
+  const connected = st.state === "device" && st.adb;
+  const items = [];
+  if (connected && st.supported && !st.known) {
+    items.push(el("div", { class: "banner" },
+      el("p", {}, el("strong", {}, "This tablet isn't reviewed yet. "), "Only standard Android extras can be removed without warnings. Apps and Files work as usual."),
+      el("button", { type: "button", class: "text-button", onclick: () => goView("tablet") }, "Help add this tablet")));
+  }
+  if (connected && st.supported && st.canRemove === false) {
+    items.push(el("div", { class: "banner" },
+      el("p", {}, el("strong", {}, `Android ${st.android} can't remove apps without root. `), "You can still install apps and manage files.")));
+  }
+  // Sleep screen health: on Onyx firmware the apps it needs must be on.
+  const broken = sleepProblems();
+  if (connected && broken.length) {
+    items.push(el("div", { class: "banner warn" },
+      el("p", {}, el("strong", {}, "The sleep screen won't work. "), `${broken.map((a) => a.name).join(" and ")} ${broken.length === 1 ? "was" : "were"} removed or turned off.`),
+      el("button", { type: "button", class: "outline-button small", disabled: !can() || state.busy, onclick: () => bringBack(broken) }, "Bring it back")));
+  }
+  box.replaceChildren(...items);
+  box.hidden = items.length === 0;
+}
+
+const sleepNeeds = ["com.onyx", "com.onyx.android.ksync", "com.onyx.screenmanager", "com.android.providers.media"];
+
+function sleepProblems() {
+  if (!state.apps || !features().sleepCheck) return [];
+  return state.apps.protected.filter((a) => sleepNeeds.includes(a.id) && (a.state === "removed" || a.state === "disabled"));
+}
+
+async function bringBack(apps) {
+  const changes = apps.map((a) => ({ id: a.id, action: a.state === "removed" ? "restore" : "enable" }));
+  const body = [el("p", {}, "Turns these on again:"), el("ul", {}, apps.map((a) => el("li", {}, a.name)))];
+  if (!(await confirmDialog("Bring them back?", body, "Bring back", { note: "Your current app list is saved as a backup first." }))) return;
+  await apply(() => postJSON("apply", { changes }));
 }
 
 function render() {
   if (!state.apps) return;
-  const tag = (list, group) => list.map((a) => ({ ...a, _group: group }));
+  const tag = (list, group) => (list || []).map((a) => ({ ...a, _group: group }));
   const remove = tag(state.apps.remove, "remove");
   const disable = tag(state.apps.disable, "disable");
   const keep = tag(state.apps.protected, "protected");
+  const unrev = tag(state.apps.unreviewed, "unreviewed");
+  const google = tag(state.apps.google, "google");
 
-  $("removeList").replaceChildren(...remove.map(appRow));
+  renderSummary(remove, disable, unrev);
+  show("choose", state.choose);
+  $("removeList").replaceChildren(...(remove.length ? remove.map(appRow) : [el("li", { class: "row empty" }, "Nothing on this list for this tablet.")]));
   $("disableList").replaceChildren(...disable.map(appRow));
+  show("disableGroup", disable.length > 0);
   $("protectedList").replaceChildren(...keep.map(appRow));
-  const google = tag(state.apps.google || [], "google");
+  const keptProblems = keep.filter((a) => a.state === "removed" || a.state === "disabled").length;
+  $("keptTitle").textContent = `${countOf(keep.length, "app is", "apps are")} always kept. Why?` + (keptProblems ? ` (${keptProblems} need${keptProblems === 1 ? "s" : ""} bringing back)` : "");
+  if (keptProblems) $("keptGroup").open = true;
+  $("unrevList").replaceChildren(...unrev.map(appRow));
+  $("unrevTitle").textContent = `Unreviewed apps (${unrev.length})`;
+  show("unrevGroup", unrev.length > 0);
   renderGoogle(google);
+  renderBanners();
 
-  // Sleep screen health: the apps it needs must be enabled. Only Onyx
-  // firmware works this way; other tablets skip the check.
-  const onyx = !!(state.status && state.status.onyxExtras);
-  const needed = ["com.onyx", "com.onyx.android.ksync", "com.onyx.screenmanager", "com.android.providers.media"];
-  const broken = keep.filter((a) => needed.includes(a.id) && (a.state === "removed" || a.state === "disabled"));
-  const status = $("sleepStatus");
-  status.hidden = !onyx;
-  status.classList.toggle("bad", broken.length > 0);
-  status.textContent = broken.length
-    ? `Sleep screen: needs ${broken.map((a) => a.name).join(" and ")}. Bring it back under Always kept.`
-    : "Sleep screen: ready";
+  const sleep = $("sleepStatus");
+  sleep.hidden = !features().sleepCheck;
+  const broken = sleepProblems();
+  sleep.classList.toggle("bad", broken.length > 0);
+  sleep.textContent = broken.length ? "Sleep screen: not working. See the warning at the top." : "Sleep screen: ready";
 
-  if (onyx) renderPlay(google);
+  if (features().playStore) renderPlay(google);
   else $("playStatus").hidden = true;
 
-  const supported = state.status && state.status.supported;
-  const removable = remove.filter((a) => installed(a.state) && state.pending.get(a.id) !== "remove");
-  $("removeAll").disabled = !supported || removable.length === 0;
+  const removable = remove.filter((a) => installed(a.state));
+  $("removeAll").disabled = !canRemoveNow() || removable.length === 0;
+  $("removeAll").textContent = removable.length && removable.every((a) => state.pending.get(a.id) === "remove") ? "Untick all" : "Tick all";
 
   const n = state.pending.size;
-  $("review").disabled = n === 0 || !supported;
+  $("review").disabled = n === 0 || !can();
   $("review").textContent = n === 0 ? "Review changes" : `Review ${n} change${n === 1 ? "" : "s"}`;
   show("discard", n > 0);
-  $("restoreAll").disabled = !supported;
+  $("restoreAll").disabled = !can();
+  showView(true);
 }
 
 // Google Play: Boox ships it turned off. Offer to turn it on only when it isn't.
@@ -1143,7 +1235,7 @@ function renderGoogle(google) {
   $("degoogle").disabled = !supported || !anyOn || state.busy;
   $("googleBack").hidden = !coreGone;
   $("googleBack").disabled = !supported || state.busy;
-  $("googleGroup").hidden = google.length === 0;
+  $("googleGroup").hidden = google.length === 0 || !features().deGoogle;
 }
 
 // The three alternatives that work without Google on this tablet.
@@ -1182,7 +1274,7 @@ $("googleBack").addEventListener("click", async () => {
   const storeMissing = byId["com.android.vending"] === "missing";
   const toTurnOn = google.filter((a) => a.core && (a.state === "removed" || a.state === "disabled"));
   const storeStep = el("p", {}, "The Play Store was removed with its files, so install it again afterwards with ",
-    el("strong", {}, "Install Play Store"), " in the left panel.");
+    el("strong", {}, "Install Play Store"), " in the Tablet tab.");
   if (!toTurnOn.length) {
     // Only the Play Store is missing: that's the APK step.
     showResult([storeStep]);
@@ -1211,9 +1303,25 @@ $("enablePlay").addEventListener("click", async () => {
 });
 
 $("removeAll").addEventListener("click", () => {
+  const removable = state.apps.remove.filter((a) => installed(a.state));
+  const all = removable.every((a) => state.pending.get(a.id) === "remove");
+  for (const a of removable) {
+    if (all) state.pending.delete(a.id); else state.pending.set(a.id, "remove");
+  }
+  render();
+});
+
+// One tap: queue every reviewed app that can go, then the usual review.
+$("summaryRemove").addEventListener("click", () => {
   for (const a of state.apps.remove) {
     if (installed(a.state)) state.pending.set(a.id, "remove");
   }
+  render();
+  reviewChanges();
+});
+
+$("chooseApps").addEventListener("click", () => {
+  state.choose = !state.choose;
   render();
 });
 
@@ -1243,7 +1351,8 @@ const groupTitles = {
 
 // countdown: the OK button stays off for this many seconds, counting down,
 // so a serious change can't be confirmed by reflex. Cancel always works.
-function confirmDialog(title, body, okText, { cancelText = "Cancel", note = "", countdown = 0 } = {}) {
+// gate(okButton): lets the caller keep OK off until something is ticked.
+function confirmDialog(title, body, okText, { cancelText = "Cancel", note = "", countdown = 0, gate = null } = {}) {
   $("dialogTitle").textContent = title;
   $("dialogBody").replaceChildren(...body);
   const ok = $("dialogOk");
@@ -1271,6 +1380,7 @@ function confirmDialog(title, body, okText, { cancelText = "Cancel", note = "", 
       }
     }, 1000);
   }
+  if (gate) gate(ok);
   return new Promise((resolve) => {
     dialog.addEventListener("close", () => {
       clearInterval(timer);
@@ -1284,21 +1394,60 @@ function confirmDialog(title, body, okText, { cancelText = "Cancel", note = "", 
   });
 }
 
-$("review").addEventListener("click", async () => {
+function isUnreviewed(id) {
+  return !!(state.apps && (state.apps.unreviewed || []).some((a) => a.id === id));
+}
+
+async function reviewChanges() {
   const byAction = {};
-  for (const [id, action] of state.pending) (byAction[action] ||= []).push(id);
+  const risky = [];
+  for (const [id, action] of state.pending) {
+    if (action === "remove" && isUnreviewed(id)) risky.push(id);
+    else (byAction[action] ||= []).push(id);
+  }
   const body = Object.entries(byAction).map(([action, ids]) =>
     el("div", {},
       el("h3", {}, `${groupTitles[action]} (${ids.length})`),
       el("ul", {}, ids.map((id) => el("li", {}, nameOf(id))))));
+  const strict = !!(state.status && state.status.strict);
+  const ack = el("input", { type: "checkbox" });
+  const typed = el("input", { type: "text", class: "confirm-input", autocomplete: "off", spellcheck: "false", "aria-label": "Type REMOVE" });
+  if (risky.length) {
+    const warn = [
+      el("h3", { class: "dialog-warn" }, `Not reviewed for this tablet (${risky.length})`),
+      el("ul", {}, risky.map((id) => el("li", {}, id))),
+      el("p", { class: "dialog-warn" }, "Nobody has checked these on this tablet. Removing the wrong one can break features, like the sleep screen, Wi-Fi or the library."),
+    ];
+    if (strict) warn.push(el("p", { class: "dialog-warn" }, el("strong", {}, `This is Android ${state.status.android}. `), "Bringing these back may need a factory reset."));
+    warn.push(el("label", { class: "check ack" }, ack, el("span", {}, "I understand this may break features on my tablet")));
+    if (strict) warn.push(el("label", { class: "confirm-label" }, "Type ", el("strong", {}, "REMOVE"), " to confirm ", typed));
+    body.push(el("div", { class: "risky" }, ...warn));
+  }
+  const ready = () => !risky.length || (ack.checked && (!strict || typed.value.trim() === "REMOVE"));
   const note = "Your current app list is saved as a backup first.";
-  if (!(await confirmDialog("Review changes", body, "Apply to tablet", { note }))) return;
+  const ok = await confirmDialog("Review changes", body, "Apply to tablet", {
+    note,
+    gate: (btn) => {
+      const update = () => { btn.disabled = !ready(); };
+      ack.addEventListener("change", update);
+      typed.addEventListener("input", update);
+      update();
+    },
+  });
+  if (!ok || !ready()) return;
   const changes = [...state.pending].map(([id, action]) => ({ id, action }));
-  await apply(() => postJSON("apply", { changes }));
-});
+  const payload = { changes };
+  if (risky.length) {
+    payload.acknowledgedUnreviewed = true;
+    if (strict) payload.confirm = typed.value.trim();
+  }
+  await apply(() => postJSON("apply", payload));
+}
+
+$("review").addEventListener("click", reviewChanges);
 
 $("restoreAll").addEventListener("click", async () => {
-  const body = [el("p", {}, "Every app this tool can remove comes back, and NFC is turned on again. Anything you changed by hand stays as it is.")];
+  const body = [el("p", {}, "Every app this tool removed or turned off comes back, including unreviewed apps it removed. Google stays as it is: use Bring Google back for that. Anything you changed by hand stays as it is.")];
   const note = "Your current app list is saved as a backup first.";
   if (!(await confirmDialog("Restore all apps?", body, "Restore all apps", { note }))) return;
   await apply(() => postJSON("restore-all"));
@@ -1333,7 +1482,7 @@ async function askToRestart() {
 }
 
 function setBusy(on, text) {
-  for (const id of ["review", "restoreAll", "removeAll", "discard", "enablePlay", "degoogle", "googleBack"]) $(id).disabled = on;
+  for (const id of ["review", "restoreAll", "removeAll", "discard", "enablePlay", "degoogle", "googleBack", "summaryRemove"]) $(id).disabled = on;
   if (on) $("review").textContent = text;
   document.body.style.cursor = on ? "progress" : "";
 }
@@ -1509,10 +1658,12 @@ function choosePicture(file) {
   img.onload = () => {
     const w = img.naturalWidth, h = img.naturalHeight;
     const mb = (file.size / 1e6).toFixed(1);
-    const exact = w === 758 && h === 1024;
+    const pic = features().sleepPicture || { width: 758, height: 1024 };
+    const size = `${pic.width} × ${pic.height}`;
+    const exact = w === pic.width && h === pic.height;
     let text = `${file.name}, ${w} × ${h}, ${mb} MB.`;
-    if (!exact && $("fit").checked) text += " It will be resized to 758 × 1024.";
-    if (!exact && !$("fit").checked) text += " The best size is 758 × 1024.";
+    if (!exact && $("fit").checked) text += ` It will be resized to ${size}.`;
+    if (!exact && !$("fit").checked) text += ` The best size is ${size}.`;
     setPictureInfo(text, !$("fit").checked && file.size > 10e6);
   };
   img.src = url;
