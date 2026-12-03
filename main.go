@@ -36,7 +36,7 @@ func main() {
 		return
 	}
 
-	cat, err := loadCatalog()
+	cats, err := loadCatalogs()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -44,7 +44,7 @@ func main() {
 
 	var be Backend
 	if *demo {
-		be = newDemoBackend(cat)
+		be = newDemoBackend(cats[0])
 	} else {
 		be = &adbBackend{path: findAdb()}
 		if !be.Available() {
@@ -63,7 +63,7 @@ func main() {
 	}
 
 	s := &Server{
-		cat:     cat,
+		cats:    cats,
 		be:      be,
 		token:   newToken(),
 		host:    ln.Addr().String(),

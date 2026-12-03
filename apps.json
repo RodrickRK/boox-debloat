@@ -1,5 +1,7 @@
 {
   "model": "C69_M_STAR",
+  "name": "C69 M Star",
+  "onyxExtras": true,
   "remove": [
     { "id": "com.android.bips", "name": "Built-in print service", "why": "Printing isn't used on this tablet" },
     { "id": "com.android.calllogbackup", "name": "Call log backup", "why": "The tablet has no phone calls" },
