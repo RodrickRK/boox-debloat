@@ -294,3 +294,48 @@ func TestParseGetprop(t *testing.T) {
 		t.Error("pkgOf")
 	}
 }
+
+func TestTabletReportIsPrivate(t *testing.T) {
+	s := demoServer(t, "unknown")
+	rec := httptest.NewRecorder()
+	s.handleTabletReport(rec, httptest.NewRequest(http.MethodGet, "/api/tablet-report", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	if strings.Contains(body, "DEMO-INKPAD") {
+		t.Error("the report must not contain the serial number")
+	}
+	var got struct {
+		Report tabletReport `json:"report"`
+		Issue  string       `json:"issue"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	d := got.Report.Draft
+	if d.Match.Model[0] != "Inkpad Lite" || len(d.Remove) == 0 || got.Report.Details.Screen != "758x1024" {
+		t.Errorf("draft: %+v details: %+v", d, got.Report.Details)
+	}
+	found := false
+	for _, id := range d.Unreviewed {
+		found = found || id == "com.example.ereader.store"
+		if id == "com.example.ereader.home" || id == "com.android.providers.media" {
+			t.Errorf("%s must not be in the unreviewed list", id)
+		}
+	}
+	if !found {
+		t.Error("the tablet's own store should be listed for review")
+	}
+	if strings.Contains(got.Issue, "ereader.store") || !strings.Contains(got.Issue, "Inkpad") {
+		t.Errorf("the issue link carries only the model and Android version: %s", got.Issue)
+	}
+}
+
+func TestScrub(t *testing.T) {
+	in := "serial ABC123 mac 18:93:7f:77:99:1e imei 358240051111110 build 2021-12-01_22-22"
+	got := scrub(in, "ABC123")
+	if strings.Contains(got, "ABC123") || strings.Contains(got, "18:93") || strings.Contains(got, "358240051111110") || !strings.Contains(got, "2021-12-01_22-22") {
+		t.Errorf("scrub = %q", got)
+	}
+}

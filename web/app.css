@@ -549,6 +549,8 @@ p { margin: 0; }
 .tablet.generic { border-style: dashed; }
 .tablet.generic .back-button { display: none; }
 .add-out { display: grid; gap: 10px; justify-self: stretch; }
+.add-out a.outline-button { text-decoration: none; display: inline-block; }
+.add-out .bad { color: var(--warn); }
 .add-out pre { margin: 0; max-height: 260px; overflow: auto; padding: 10px; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; font: 12px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Review dialog: unreviewed apps */

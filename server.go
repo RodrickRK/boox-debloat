@@ -76,6 +76,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/download/", s.handleDownloadFile)
 	mux.HandleFunc("/api/upload", s.api(http.MethodPost, s.handleUpload))
 	mux.HandleFunc("/api/delete", s.api(http.MethodPost, s.handleDelete))
+	mux.HandleFunc("/api/tablet-report", s.api(http.MethodGet, s.handleTabletReport))
 	mux.HandleFunc("/api/wifi/scan", s.api(http.MethodGet, s.handleWifiScan))
 	mux.HandleFunc("/api/wifi/pair", s.api(http.MethodPost, s.handleWifiPair))
 	mux.HandleFunc("/api/wifi/connect", s.api(http.MethodPost, s.handleWifiConnect))

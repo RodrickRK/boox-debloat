@@ -1643,6 +1643,48 @@ $("wifiBtn").addEventListener("click", async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Help add this tablet
+// ---------------------------------------------------------------------------
+
+$("collectTablet").addEventListener("click", async () => {
+  const btn = $("collectTablet");
+  const out = $("addOut");
+  btn.disabled = true;
+  btn.textContent = "Collecting…";
+  try {
+    const res = await api("tablet-report");
+    const n = (res.report.draft.unreviewed || []).length;
+    const note = el("p", { class: "copy-note", role: "status" });
+    const copy = el("button", {
+      type: "button",
+      class: "button",
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(res.text);
+          note.textContent = "Copied.";
+        } catch (_) {
+          note.textContent = "Couldn't copy. Select the text above and copy it.";
+        }
+      },
+    }, "Copy details");
+    out.replaceChildren(
+      el("p", {}, `A draft list for this tablet, with ${countOf(n, "firmware app", "firmware apps")} to review. No serial number, MAC address or accounts are in it.`),
+      el("pre", { tabindex: "0" }, res.text),
+      el("div", { class: "card-actions" }, copy,
+        el("a", { class: "outline-button", href: res.issue, target: "_blank", rel: "noopener noreferrer" }, "Open a GitHub issue")),
+      note,
+      el("p", { class: "row-why" }, "On GitHub, paste the details into the issue and say which apps you've removed without problems. Only the model and Android version are in the issue link."));
+    out.hidden = false;
+  } catch (err) {
+    out.replaceChildren(el("p", { class: "bad" }, err.message));
+    out.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Collect again";
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Sleep picture
 // ---------------------------------------------------------------------------
 

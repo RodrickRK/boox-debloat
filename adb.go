@@ -355,6 +355,10 @@ func (d *demoBackend) Shell(serial string, args ...string) (string, error) {
 		return b.String(), nil
 	case strings.HasPrefix(cmd, "getprop "):
 		return d.props()[last] + "\n", nil
+	case cmd == "wm size":
+		return "Physical size: 758x1024\n", nil
+	case cmd == "wm density":
+		return "Physical density: 212\n", nil
 	case cmd == "pm list features":
 		out := "feature:android.hardware.touchscreen\nfeature:android.hardware.wifi\n"
 		if d.tab.Phone {
