@@ -200,8 +200,10 @@
 
     <div id="filesView" hidden>
       <section class="group">
+        <div class="volumes" id="volumes" role="group" aria-label="Storage" hidden></div>
         <div class="group-head files-head">
           <nav class="crumbs" id="crumbs" aria-label="Folder"></nav>
+          <button type="button" class="outline-button small" id="newFolder">New folder</button>
           <label class="file-button small">
             <input type="file" id="uploadInput" multiple>
             <span>Upload files</span>
@@ -211,8 +213,17 @@
             <span>Upload folder</span>
           </label>
         </div>
-        <p class="group-note">Drop files or folders anywhere on this list to copy them into this folder.</p>
+        <p class="group-note" id="filesNote">Drop files or folders anywhere on this list to copy them into this folder.</p>
         <p class="status-line" id="filesStatus" role="status" hidden></p>
+        <div class="select-bar" id="selectBar" hidden>
+          <label class="select-all"><input type="checkbox" id="selectAll"> <span id="selectCount">Select all</span></label>
+          <span class="select-actions" id="selectActions" hidden>
+            <button type="button" class="text-button" id="selDownload">Download</button>
+            <button type="button" class="text-button danger" id="selDelete">Delete</button>
+            <button type="button" class="text-button" id="selClear">Clear</button>
+          </span>
+          <span class="select-note" id="selectNote"></span>
+        </div>
         <ul class="rows files" id="filesList"></ul>
       </section>
     </div>

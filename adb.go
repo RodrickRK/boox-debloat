@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -193,6 +194,7 @@ func (a *adbBackend) RestartServer() error {
 // ---------------------------------------------------------------------------
 
 type demoBackend struct {
+	mu    sync.Mutex          // downloads copy without the server lock
 	state map[string]string   // package -> enabled | disabled | removed
 	added map[string]bool     // installed after the firmware: removing deletes the APK
 	user  map[string]string   // apps you installed: package -> version
@@ -218,6 +220,11 @@ func newDemoBackend(c *Catalog) *demoBackend {
 			"/sdcard/Alarms":       {},
 			"/sdcard/Android":      {"d data", "d media", "d obb"},
 			"/sdcard/Empty folder": {},
+			// An SD card.
+			"/storage/4A0A-0BED":                {"d Books", "d Music", "f readme.txt 120"},
+			"/storage/4A0A-0BED/Books":          {"f War and Peace.epub 1803200", "f Moby Dick.epub 902311", "d Classics"},
+			"/storage/4A0A-0BED/Books/Classics": {"f Emma.epub 640220", "f Ulysses.epub 1210554"},
+			"/storage/4A0A-0BED/Music":          {},
 		},
 	}
 	for i, a := range c.Remove {
@@ -263,6 +270,8 @@ func (d *demoBackend) Devices() ([]DeviceEntry, error) {
 
 func (d *demoBackend) Shell(serial string, args ...string) (string, error) {
 	time.Sleep(120 * time.Millisecond)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	cmd := strings.Join(args, " ")
 	last := ""
 	if len(args) > 0 {
@@ -321,8 +330,16 @@ func (d *demoBackend) Shell(serial string, args ...string) (string, error) {
 		return "Success\n", nil
 	case strings.HasPrefix(cmd, "ls -la "):
 		return d.ls(unquote(strings.TrimPrefix(cmd, "ls -la ")))
+	case cmd == "ls /storage":
+		return "4A0A-0BED\nemulated\nself\n", nil
+	case strings.HasPrefix(cmd, "touch "):
+		return "writable\n", nil
 	case strings.HasPrefix(cmd, "if [ -d "):
-		return d.remove(cmd)
+		return d.stats(cmd), nil
+	case strings.HasPrefix(cmd, "if rm -rf -- "):
+		return d.removeAll(cmd), nil
+	case strings.HasPrefix(cmd, "if [ -e ") || strings.HasPrefix(cmd, "mv -- "):
+		return d.makeOrRename(cmd), nil
 	case strings.HasPrefix(cmd, "pm list packages"):
 		var b strings.Builder
 		for p, s := range d.state {
@@ -366,6 +383,8 @@ func (d *demoBackend) Shell(serial string, args ...string) (string, error) {
 
 func (d *demoBackend) Push(serial, local, remote string) error {
 	time.Sleep(400 * time.Millisecond)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	dir, name := path.Split(remote)
 	dir = strings.TrimSuffix(dir, "/")
 	if _, ok := d.files[dir]; ok {
@@ -379,12 +398,30 @@ func (d *demoBackend) Push(serial, local, remote string) error {
 }
 
 func (d *demoBackend) Pull(serial, remote, local string) error {
-	time.Sleep(200 * time.Millisecond)
-	return os.WriteFile(local, []byte("Demo file: "+remote+"\n"), 0o644)
+	d.mu.Lock()
+	kids, isDir := d.files[remote]
+	kids = append([]string(nil), kids...)
+	d.mu.Unlock()
+	if !isDir {
+		time.Sleep(300 * time.Millisecond) // slow enough to see progress
+		return os.WriteFile(local, []byte("Demo file: "+remote+"\n"), 0o644)
+	}
+	if err := os.MkdirAll(local, 0o755); err != nil {
+		return err
+	}
+	for _, e := range kids {
+		name := entryName(e)
+		if err := d.Pull(serial, remote+"/"+name, filepath.Join(local, name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *demoBackend) Install(serial, apk string) (string, error) {
 	time.Sleep(600 * time.Millisecond)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if pkg, err := apkPackageName(apk); err == nil && pkg == playStorePkg {
 		d.state[pkg] = "enabled"
 		return "Performing Streamed Install\nSuccess\n", nil
@@ -399,14 +436,9 @@ func unquote(s string) string {
 }
 
 func (d *demoBackend) dropFile(dir, name string) []string {
-	var keep []string
+	keep := []string{}
 	for _, e := range d.files[dir] {
-		f := strings.Fields(e)
-		n := strings.Join(f[1:], " ")
-		if f[0] == "f" {
-			n = strings.Join(f[1:len(f)-1], " ")
-		}
-		if n != name {
+		if entryName(e) != name {
 			keep = append(keep, e)
 		}
 	}
@@ -432,21 +464,153 @@ func (d *demoBackend) ls(dir string) (string, error) {
 	return b.String(), nil
 }
 
-// remove handles the delete command: rmdir for empty folders, rm for files.
-func (d *demoBackend) remove(cmd string) (string, error) {
-	start := strings.Index(cmd, "'")
-	end := strings.Index(cmd[start+1:], " ]")
-	p := unquote(cmd[start : start+1+end])
-	dir, name := path.Split(p)
-	dir = strings.TrimSuffix(dir, "/")
-	if kids, isDir := d.files[p]; isDir {
-		if len(kids) > 0 {
-			return "rmdir: '" + p + "': Directory not empty\n", errors.New("exit status 1")
+// quotedArgs returns the quoted values in a command built with quote().
+func quotedArgs(cmd string) []string {
+	var out []string
+	for i := 0; i < len(cmd); i++ {
+		if cmd[i] != '\'' {
+			continue
 		}
-		delete(d.files, p)
+		var b strings.Builder
+		for {
+			end := strings.IndexByte(cmd[i+1:], '\'')
+			if end < 0 {
+				return out
+			}
+			b.WriteString(cmd[i+1 : i+1+end])
+			i += end + 1
+			if strings.HasPrefix(cmd[i:], `'\''`) {
+				b.WriteByte('\'')
+				i += 3
+				continue
+			}
+			break
+		}
+		out = append(out, b.String())
 	}
-	d.files[dir] = d.dropFile(dir, name)
-	return "deleted\n", nil
+	return out
+}
+
+// entryName is the name in a "d name" or "f name size" entry.
+func entryName(e string) string {
+	f := strings.Fields(e)
+	if f[0] == "f" {
+		return strings.Join(f[1:len(f)-1], " ")
+	}
+	return strings.Join(f[1:], " ")
+}
+
+func (d *demoBackend) exists(p string) bool {
+	if _, ok := d.files[p]; ok {
+		return true
+	}
+	dir, name := path.Split(p)
+	for _, e := range d.files[strings.TrimSuffix(dir, "/")] {
+		if entryName(e) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// tree counts the files under p and their size in KB.
+func (d *demoBackend) tree(p string) (int, int64) {
+	kids, isDir := d.files[p]
+	if !isDir {
+		dir, name := path.Split(p)
+		for _, e := range d.files[strings.TrimSuffix(dir, "/")] {
+			if f := strings.Fields(e); f[0] == "f" && entryName(e) == name {
+				size, _ := strconv.ParseInt(f[len(f)-1], 10, 64)
+				return 1, (size + 1023) / 1024
+			}
+		}
+		return 0, 0
+	}
+	files, kb := 0, int64(4)
+	for _, e := range kids {
+		n, k := d.tree(p + "/" + entryName(e))
+		files += n
+		kb += k
+	}
+	return files, kb
+}
+
+// stats answers the type, file count and size command for each path.
+func (d *demoBackend) stats(cmd string) string {
+	var b strings.Builder
+	for _, part := range strings.Split(cmd, "if [ -d ")[1:] {
+		p := quotedArgs(part)[0]
+		t := "F"
+		if _, ok := d.files[p]; ok {
+			t = "D"
+		}
+		n, kb := d.tree(p)
+		fmt.Fprintf(&b, "@ %s %d %d\n", t, n, kb)
+	}
+	return b.String()
+}
+
+// removeAll answers the delete command: each path goes with everything in it.
+func (d *demoBackend) removeAll(cmd string) string {
+	var b strings.Builder
+	for i, part := range strings.Split(cmd, "if rm -rf -- ")[1:] {
+		p := quotedArgs(part)[0]
+		for k := range d.files {
+			if k == p || strings.HasPrefix(k, p+"/") {
+				delete(d.files, k)
+			}
+		}
+		dir, name := path.Split(p)
+		dir = strings.TrimSuffix(dir, "/")
+		d.files[dir] = d.dropFile(dir, name)
+		fmt.Fprintf(&b, "@ok %d\n", i)
+	}
+	return b.String()
+}
+
+// makeOrRename answers the new folder and rename commands.
+func (d *demoBackend) makeOrRename(cmd string) string {
+	args := quotedArgs(cmd)
+	if strings.Contains(cmd, "mkdir") {
+		p := args[0]
+		if d.exists(p) {
+			return "exists\n"
+		}
+		dir, name := path.Split(p)
+		dir = strings.TrimSuffix(dir, "/")
+		d.files[dir] = append(d.files[dir], "d "+name)
+		d.files[p] = []string{}
+		return "made\n"
+	}
+	var from, to string
+	if strings.HasPrefix(cmd, "mv -- ") { // letter case only: via a temporary name
+		from, to = args[0], args[len(args)-1]
+	} else {
+		from, to = args[1], args[2]
+		if d.exists(to) {
+			return "exists\n"
+		}
+	}
+	dir, oldName := path.Split(from)
+	dir = strings.TrimSuffix(dir, "/")
+	newName := path.Base(to)
+	for i, e := range d.files[dir] {
+		if entryName(e) == oldName {
+			f := strings.Fields(e)
+			if f[0] == "f" {
+				d.files[dir][i] = "f " + newName + " " + f[len(f)-1]
+			} else {
+				d.files[dir][i] = "d " + newName
+			}
+		}
+	}
+	for k, v := range d.files {
+		if k == from || strings.HasPrefix(k, from+"/") {
+			delete(d.files, k)
+			d.files[to+strings.TrimPrefix(k, from)] = v
+		}
+	}
+	return "renamed\n"
 }
 
 func (d *demoBackend) Reboot(serial string) error { return nil }

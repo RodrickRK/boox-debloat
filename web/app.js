@@ -308,7 +308,7 @@ function showView(connected) {
 
 function loadView() {
   if (state.view === "apps") loadUserApps();
-  if (state.view === "files") loadFiles(state.path);
+  if (state.view === "files") loadVolumes().then(() => loadFiles(state.path));
 }
 
 for (const b of document.querySelectorAll(".view-link")) {
@@ -398,7 +398,7 @@ function userAppRow(app) {
 
 function recRow(app) {
   const text = el("div", { class: "row-text" },
-    el("span", { class: "row-name" }, app.name),
+    el("span", { class: "row-name" }, app.name, app.mine ? el("span", { class: "tag-mine" }, "More from me") : null),
     el("span", { class: "row-why" }, app.why));
   const actions = el("div", { class: "rec-actions" },
     app.installed ? el("span", { class: "tag-installed" }, "Installed") : null,
@@ -503,93 +503,346 @@ async function collectEntry(entry, prefix, out) {
 // Files
 // ---------------------------------------------------------------------------
 
+// The storage being shown: the tablet's own, or an SD card.
+const fm = {
+  volumes: [{ path: "/sdcard", name: "Tablet storage", writable: true }],
+  entries: [],
+  selected: new Set(), // names in the folder shown
+  renaming: null,      // name being renamed
+  creating: false,     // typing a new folder's name
+  working: false,      // a delete or download is running
+};
+
+const volumeOf = (p) => fm.volumes.find((v) => p === v.path || p.startsWith(v.path + "/")) || fm.volumes[0];
+const currentVolume = () => volumeOf(state.path);
+const canWrite = () => supportedNow() && currentVolume().writable;
+
+// "Storage / Books", or "SD card / Books".
+function placeName(p) {
+  const v = volumeOf(p);
+  return [v.name, ...p.slice(v.path.length).split("/").filter(Boolean)].join(" / ");
+}
+
+// Mirrors the server: a storage root and its Android folder stay put.
+function deletable(p) {
+  const root = volumeOf(p).path;
+  return p !== root && p !== root + "/Android" && !p.startsWith(root + "/Android/");
+}
+
+async function loadVolumes() {
+  try {
+    const data = await api("volumes");
+    fm.volumes = data.volumes;
+  } catch (_) { /* keep what we had */ }
+  if (!fm.volumes.some((v) => state.path === v.path || state.path.startsWith(v.path + "/"))) state.path = "/sdcard";
+  renderVolumes();
+}
+
+function renderVolumes() {
+  const box = $("volumes");
+  box.hidden = fm.volumes.length < 2;
+  const cur = currentVolume().path;
+  box.replaceChildren(...fm.volumes.map((v) =>
+    el("button", {
+      type: "button",
+      class: "volume",
+      "aria-pressed": v.path === cur ? "true" : "false",
+      onclick: () => { if (v.path !== cur) openFolder(v.path); },
+    }, v.name)));
+}
+
 async function loadFiles(path) {
   let data;
   try {
     data = await api("files?path=" + encodeURIComponent(path));
   } catch (err) {
     setStatus("filesStatus", err.message, "bad");
+    const root = volumeOf(path).path;
+    if (path !== root) return loadFiles(root);
     if (path !== "/sdcard") return loadFiles("/sdcard");
     return;
   }
+  if (data.path !== state.path) {
+    fm.selected.clear();
+    fm.renaming = null;
+    fm.creating = false;
+  }
   state.path = data.path;
+  fm.entries = data.entries;
+  // Forget picks that are gone.
+  for (const n of [...fm.selected]) if (!fm.entries.some((e) => e.name === n)) fm.selected.delete(n);
+  renderVolumes();
   renderCrumbs(data.path);
-  const rows = data.entries.map(fileRow);
-  $("filesList").replaceChildren(...(rows.length ? rows : [el("li", { class: "empty" }, "This folder is empty. Drop files here to copy them in.")]));
+  renderFiles();
 }
 
 function renderCrumbs(path) {
-  const parts = path.split("/").filter(Boolean); // ["sdcard", "Books", ...]
+  const v = volumeOf(path);
+  const parts = path.slice(v.path.length).split("/").filter(Boolean);
+  const crumbs = [{ label: v.name, full: v.path }];
+  parts.forEach((part, i) => crumbs.push({ label: part, full: v.path + "/" + parts.slice(0, i + 1).join("/") }));
   const nodes = [];
-  parts.forEach((part, i) => {
-    const full = "/" + parts.slice(0, i + 1).join("/");
-    const label = i === 0 ? "Storage" : part;
+  crumbs.forEach((c, i) => {
     if (i > 0) nodes.push(el("span", { class: "sep", "aria-hidden": "true" }, "/"));
-    if (i === parts.length - 1) nodes.push(el("span", { "aria-current": "location" }, label));
-    else nodes.push(el("button", { type: "button", onclick: () => openFolder(full) }, label));
+    if (i === crumbs.length - 1) nodes.push(el("span", { "aria-current": "location" }, c.label));
+    else nodes.push(el("button", { type: "button", onclick: () => openFolder(c.full) }, c.label));
   });
   $("crumbs").replaceChildren(...nodes);
 }
 
 function openFolder(path) {
   setStatus("filesStatus", "");
+  fm.selected.clear();
   loadFiles(path);
 }
 
-const deletable = (p) => p !== "/sdcard" && p !== "/sdcard/Android" && !p.startsWith("/sdcard/Android/");
+const fullPath = (name) => state.path + "/" + name;
+const selectable = () => fm.entries.filter((e) => deletable(fullPath(e.name)));
+
+function renderFiles() {
+  const write = canWrite();
+  for (const id of ["uploadInput", "uploadFolderInput"]) {
+    $(id).disabled = !write;
+    $(id).parentElement.classList.toggle("disabled", !write);
+  }
+  $("newFolder").disabled = !write || fm.working;
+  const v = currentVolume();
+  $("filesNote").textContent = v.writable
+    ? "Drop files or folders anywhere on this list to copy them into this folder."
+    : "This tablet only lets the app read the SD card. You can download from it, but not change it.";
+
+  const rows = fm.entries.map(fileRow);
+  if (fm.creating) rows.unshift(newFolderRow());
+  $("filesList").replaceChildren(...(rows.length ? rows : [el("li", { class: "empty" }, write ? "This folder is empty. Drop files here to copy them in." : "This folder is empty.")]));
+  renderSelectBar();
+  const input = $("filesList").querySelector("input.name-input");
+  if (input) { input.focus(); input.select(); }
+}
+
+function renderSelectBar() {
+  const can = selectable();
+  const n = fm.selected.size;
+  const all = $("selectAll");
+  all.disabled = !can.length || fm.working;
+  all.checked = can.length > 0 && n === can.length;
+  all.indeterminate = n > 0 && n < can.length;
+  $("selectCount").textContent = n ? `${n} selected` : "Select all";
+  show("selectActions", n > 0);
+  $("selDownload").disabled = fm.working;
+  $("selDelete").disabled = fm.working || !canWrite();
+  $("selClear").disabled = fm.working;
+  const skipped = fm.entries.length - can.length;
+  $("selectNote").textContent = n && n === can.length && skipped ? "Android folder skipped (app data)" : "";
+  $("selectBar").hidden = !fm.entries.length;
+}
+
+function toggle(name, on) {
+  if (on) fm.selected.add(name); else fm.selected.delete(name);
+  renderSelectBar();
+}
 
 function fileRow(entry) {
-  const full = state.path + "/" + entry.name;
-  const name = entry.dir
-    ? el("button", { type: "button", class: "file-name", onclick: () => openFolder(full) }, entry.name)
-    : el("span", { class: "file-name" }, entry.name);
-  const meta = entry.dir ? "Folder" : `${formatSize(entry.size)}, ${entry.modified}`;
-  const actions = el("div", { class: "row-actions" },
-    entry.dir ? null : el("button", { type: "button", class: "text-button", onclick: () => download(full, entry.name) }, "Download"),
-    deletable(full) ? el("button", { type: "button", class: "text-button danger", disabled: !supportedNow(), onclick: () => removeFile(full, entry) }, "Delete") : null);
-  return el("li", { class: "row" }, el("div", { class: "row-text" }, name, el("span", { class: "row-why" }, meta)), actions);
-}
+  const full = fullPath(entry.name);
+  const canPick = deletable(full);
+  const box = el("input", {
+    type: "checkbox",
+    class: "pick",
+    "aria-label": "Select " + entry.name,
+    disabled: !canPick || fm.working,
+    title: canPick ? null : "App data: can't be selected",
+    onchange: (e) => toggle(entry.name, e.target.checked),
+  });
+  box.checked = fm.selected.has(entry.name);
 
-async function download(path, name) {
-  setStatus("filesStatus", `Copying ${name} from the tablet…`);
-  state.busy = true;
-  try {
-    const res = await fetch("/api/download?path=" + encodeURIComponent(path), { headers: { "X-Token": token } });
-    if (!res.ok) {
-      let msg = "Couldn't download it.";
-      try { msg = (await res.json()).error || msg; } catch (_) { /* not JSON */ }
-      throw new Error(msg);
-    }
-    const url = URL.createObjectURL(await res.blob());
-    const a = el("a", { href: url, download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    setStatus("filesStatus", `Downloaded ${name}. It's in your browser's downloads.`, "good");
-  } catch (err) {
-    setStatus("filesStatus", err.message === "Failed to fetch" ? "The app isn't running." : err.message, "bad");
-  } finally {
-    state.busy = false;
+  let name;
+  if (fm.renaming === entry.name) {
+    name = nameInput(entry.name, (v) => renameEntry(entry, v), () => { fm.renaming = null; renderFiles(); });
+  } else {
+    name = entry.dir
+      ? el("button", { type: "button", class: "file-name dir", onclick: () => openFolder(full) }, entry.name)
+      : el("span", { class: "file-name" }, entry.name);
   }
+  const meta = entry.dir ? "Folder" : `${formatSize(entry.size)}, ${entry.modified}`;
+  const write = canWrite() && canPick && !fm.working;
+  const actions = el("div", { class: "row-actions" },
+    el("button", { type: "button", class: "text-button", disabled: fm.working, onclick: () => downloadPaths([full]) }, "Download"),
+    canPick ? el("button", { type: "button", class: "text-button", disabled: !write, onclick: () => { fm.renaming = entry.name; fm.creating = false; renderFiles(); } }, "Rename") : null,
+    canPick ? el("button", { type: "button", class: "text-button danger", disabled: !write, onclick: () => deletePaths([entry.name]) }, "Delete") : null);
+  return el("li", { class: "row file-row" + (box.checked ? " picked" : "") }, box,
+    el("div", { class: "row-text" }, name, el("span", { class: "row-why" }, meta)), actions);
 }
 
-async function removeFile(path, entry) {
-  const what = entry.dir ? "folder" : "file";
-  const body = [el("p", {}, entry.dir
-    ? `${entry.name} is deleted from the tablet. Only empty folders can be deleted.`
-    : `${entry.name} is deleted from the tablet. This can't be undone.`)];
-  if (!(await confirmDialog(`Delete this ${what}?`, body, "Delete"))) return;
-  state.busy = true;
+// A text field for a name: Enter saves, Esc cancels.
+function nameInput(value, onSave, onCancel) {
+  let done = false;
+  const input = el("input", { type: "text", class: "name-input", value, "aria-label": "Name", spellcheck: "false", autocomplete: "off" });
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    if (save && input.value.trim() && input.value.trim() !== value) onSave(input.value.trim());
+    else onCancel();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(false));
+  return input;
+}
+
+function newFolderRow() {
+  const input = nameInput("", createFolder, () => { fm.creating = false; renderFiles(); });
+  input.placeholder = "New folder name";
+  return el("li", { class: "row file-row" }, el("span", { class: "pick" }),
+    el("div", { class: "row-text" }, input, el("span", { class: "row-why" }, "Enter to make it, Esc to cancel")));
+}
+
+async function createFolder(name) {
   try {
-    await postJSON("delete", { path });
-    setStatus("filesStatus", `Deleted ${entry.name}.`, "good");
+    await postJSON("mkdir", { path: state.path, name });
+    fm.creating = false;
+    setStatus("filesStatus", `Made the folder ${name}.`, "good");
   } catch (err) {
     setStatus("filesStatus", err.message, "bad");
-  } finally {
-    state.busy = false;
-    await loadFiles(state.path);
+    fm.creating = false;
   }
+  await loadFiles(state.path);
+}
+
+async function renameEntry(entry, name) {
+  try {
+    await postJSON("rename", { path: fullPath(entry.name), name });
+    if (fm.selected.delete(entry.name)) fm.selected.add(name);
+    setStatus("filesStatus", `Renamed ${entry.name} to ${name}.`, "good");
+  } catch (err) {
+    setStatus("filesStatus", err.message, "bad");
+  }
+  fm.renaming = null;
+  await loadFiles(state.path);
+}
+
+$("newFolder").addEventListener("click", () => {
+  fm.creating = true;
+  fm.renaming = null;
+  renderFiles();
+});
+$("selectAll").addEventListener("change", (e) => {
+  fm.selected = new Set(e.target.checked ? selectable().map((x) => x.name) : []);
+  renderFiles();
+});
+$("selClear").addEventListener("click", () => { fm.selected.clear(); renderFiles(); });
+$("selDelete").addEventListener("click", () => deletePaths([...fm.selected]));
+$("selDownload").addEventListener("click", () => downloadPaths([...fm.selected].map(fullPath)));
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// Runs fn with the list locked, so nothing changes under a long job.
+async function working(fn) {
+  fm.working = true;
+  state.busy = true;
+  renderFiles();
+  try {
+    return await fn();
+  } finally {
+    fm.working = false;
+    state.busy = false;
+  }
+}
+
+async function deletePaths(names) {
+  if (!names.length) return;
+  const paths = names.map(fullPath);
+  let st;
+  setStatus("filesStatus", "Counting what's inside…");
+  try {
+    st = await postJSON("stats", { paths });
+  } catch (err) {
+    setStatus("filesStatus", err.message, "bad");
+    return;
+  }
+  setStatus("filesStatus", "");
+  const entries = names.map((n) => fm.entries.find((e) => e.name === n)).filter(Boolean);
+  const dirs = entries.filter((e) => e.dir).length;
+  const title = names.length === 1
+    ? `Delete ${names[0]}?`
+    : `Delete ${plural(names.length, "item")}?`;
+  const what = dirs || names.length > 1
+    ? `${plural(st.files, "file")}, ${formatSize(st.bytes)}${dirs ? `, including everything inside ${dirs === 1 && names.length === 1 ? "the folder" : plural(dirs, "folder")}` : ""}.`
+    : `${formatSize(entries[0] ? entries[0].size : st.bytes)}.`;
+  const body = [el("p", {}, `${what} ${names.length === 1 ? "It's" : "They're"} deleted from the tablet for good. This can't be undone.`)];
+  if (names.length > 1) {
+    const shown = names.slice(0, 6);
+    body.push(el("ul", { class: "dialog-list" }, shown.map((n) => el("li", {}, n)),
+      names.length > shown.length ? el("li", { class: "more" }, `and ${names.length - shown.length} more`) : null));
+  }
+  if (!(await confirmDialog(title, body, "Delete"))) return;
+  await working(async () => {
+    setStatus("filesStatus", `Deleting ${plural(names.length, "item")}…`);
+    try {
+      const res = await postJSON("delete", { paths });
+      for (const n of names) fm.selected.delete(n);
+      if (!res.failed.length) {
+        flash();
+        setStatus("filesStatus", names.length === 1 ? `Deleted ${names[0]}.` : `Deleted ${plural(res.deleted, "item")}.`, "good");
+      } else {
+        const list = res.failed.map((f) => `${f.name} (${f.error})`).join(", ");
+        setStatus("filesStatus", `Deleted ${res.deleted} of ${names.length}. Couldn't delete: ${list}.`, "bad");
+      }
+    } catch (err) {
+      setStatus("filesStatus", err.message, "bad");
+    }
+  });
+  await loadFiles(state.path);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Copies the items from the tablet with progress, then lets the browser
+// save them: one file as itself, anything else as a zip.
+async function downloadPaths(paths) {
+  if (!paths.length) return;
+  const names = paths.map((p) => p.slice(p.lastIndexOf("/") + 1));
+  const label = names.length === 1 ? names[0] : plural(names.length, "item");
+  const multi = names.length > 1 || fm.entries.some((e) => e.dir && e.name === names[0]);
+  if (multi) {
+    setStatus("filesStatus", "Counting what's inside…");
+    let st;
+    try {
+      st = await postJSON("stats", { paths });
+    } catch (err) {
+      setStatus("filesStatus", err.message, "bad");
+      return;
+    }
+    if (st.bytes > 2e9) {
+      setStatus("filesStatus", "");
+      const body = [el("p", {}, `${label} is ${formatSize(st.bytes)} (${plural(st.files, "file")}). It's copied to this computer first, then saved as one zip, so you need about twice that much free space.`)];
+      if (!(await confirmDialog("This is a big download", body, "Download"))) return;
+    }
+  }
+  await working(async () => {
+    try {
+      setStatus("filesStatus", `Copying ${label} from the tablet…`);
+      const job = await postJSON("download/start", { paths });
+      for (;;) {
+        const p = await api("download/progress?id=" + job.id);
+        if (p.ready) break;
+        setStatus("filesStatus", p.files > 1
+          ? `Copying from the tablet… ${p.done} of ${p.files} files`
+          : `Copying ${label} from the tablet…`);
+        await sleep(500);
+      }
+      // The browser fetches it itself and shows its own progress, so a
+      // big zip never sits in this page's memory.
+      const a = el("a", { href: "/download/" + job.id, download: job.name, hidden: true });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setStatus("filesStatus", `Saving ${job.name}. It's in your browser's downloads.`, "good");
+    } catch (err) {
+      setStatus("filesStatus", err.message === "Failed to fetch" ? "The app isn't running." : err.message, "bad");
+    }
+  });
+  renderFiles();
 }
 
 // Splits files into requests of at most 200 files or 256 MB, so a big
@@ -611,7 +864,7 @@ function uploadBatches(files) {
 }
 
 async function uploadFiles(files) {
-  if (!files.length || !supportedNow()) return;
+  if (!files.length || !canWrite()) return;
   const total = files.reduce((n, f) => n + f.size, 0);
   const rel = (f) => f.rel || f.webkitRelativePath || "";
   const top = new Set(files.map((f) => rel(f).split("/")[0]).filter(Boolean));
@@ -637,7 +890,7 @@ async function uploadFiles(files) {
       sent += size;
     }
     flash();
-    setStatus("filesStatus", `Copied ${label} to ${state.path.replace("/sdcard", "Storage").split("/").join(" / ")}.`, "good");
+    setStatus("filesStatus", `Copied ${label} to ${placeName(state.path)}.`, "good");
   } catch (err) {
     setStatus("filesStatus", err.message, "bad");
   } finally {

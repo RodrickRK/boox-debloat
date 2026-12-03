@@ -4,7 +4,7 @@
 
 A small app for the **Onyx Boox C69 M Star** (Star Education edition). It removes the extra system apps, lets you bring any of them back with one switch, and keeps the sleep screen working.
 
-It also installs apps from APK files, suggests e-ink friendly apps, and lets you browse, copy and delete files on the tablet.
+It also installs apps from APK files, suggests e-ink friendly apps, and lets you browse, copy and delete files on the tablet and its SD card.
 
 It runs on your computer, opens in your browser, and talks to the tablet over USB or Wi-Fi.
 
@@ -142,7 +142,7 @@ Backups are saved here:
 
 ### Files
 
-Choose **Files** to browse the tablet's storage. Open folders, **Upload files** (or drop them on the list), **Download** to your computer, and **Delete** files or empty folders. The Android folder, where apps keep their data, can't be changed.
+Choose **Files** to browse the tablet's storage, or its SD card when one is in. Open folders, **Upload files** (or drop them on the list), make a **New folder** and **Rename** items. Tick items or **Select all** to **Download** them (folders and several items come as one zip) or **Delete** them; folders are deleted with everything in them, after showing how many files that is. The Android folder, where apps keep their data, can't be changed.
 
 ### Sleep picture
 

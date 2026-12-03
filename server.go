@@ -42,6 +42,7 @@ type Server struct {
 	lastConn   string // last connection state written to the log
 	lastDev    statusResp
 	installing atomic.Bool // an adb download is running
+	dl         downloads   // file downloads being copied from the tablet
 }
 
 func (s *Server) routes() http.Handler {
@@ -64,7 +65,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/install", s.api(http.MethodPost, s.handleInstall))
 	mux.HandleFunc("/api/uninstall", s.api(http.MethodPost, s.handleUninstall))
 	mux.HandleFunc("/api/files", s.api(http.MethodGet, s.handleFiles))
-	mux.HandleFunc("/api/download", s.api(http.MethodGet, s.handleDownload))
+	mux.HandleFunc("/api/volumes", s.api(http.MethodGet, s.handleVolumes))
+	mux.HandleFunc("/api/stats", s.api(http.MethodPost, s.handleStats))
+	mux.HandleFunc("/api/mkdir", s.api(http.MethodPost, s.handleMkdir))
+	mux.HandleFunc("/api/rename", s.api(http.MethodPost, s.handleRename))
+	mux.HandleFunc("/api/download/start", s.api(http.MethodPost, s.handleDownloadStart))
+	mux.HandleFunc("/api/download/progress", s.api(http.MethodGet, s.handleDownloadProgress))
+	mux.HandleFunc("/download/", s.handleDownloadFile)
 	mux.HandleFunc("/api/upload", s.api(http.MethodPost, s.handleUpload))
 	mux.HandleFunc("/api/delete", s.api(http.MethodPost, s.handleDelete))
 	mux.HandleFunc("/api/wifi/scan", s.api(http.MethodGet, s.handleWifiScan))

@@ -519,6 +519,7 @@ p { margin: 0; }
 .rec-actions { display: grid; justify-items: end; gap: 2px; font-size: var(--s-1); white-space: nowrap; }
 .rec-actions a { color: var(--ink); text-underline-offset: 3px; padding: 4px 0; }
 .tag-installed { font-weight: 700; }
+.tag-mine { margin-left: 8px; padding: 1px 6px; border: 1px solid currentColor; border-radius: 3px; font-size: 0.75em; font-weight: 400; white-space: nowrap; }
 
 .row-actions { display: flex; gap: 14px; align-items: center; }
 .row-actions .text-button { font-size: var(--s-1); padding: 6px 0; }
@@ -541,6 +542,37 @@ button.file-name::before { border-top-width: 3px; }
 .files .empty { padding: 18px 0; color: var(--muted); }
 
 #filesView { max-width: 860px; }
+
+/* Tablet storage | SD card */
+.volumes { display: inline-flex; border: 1.5px solid var(--ink); border-radius: 8px; overflow: hidden; margin-bottom: 14px; }
+.volume { font: 400 var(--s-1)/1 var(--sans); color: var(--ink); background: none; border: 0; padding: 8px 14px; cursor: pointer; }
+.volume + .volume { border-left: 1.5px solid var(--ink); }
+.volume[aria-pressed="true"] { background: var(--ink); color: var(--paper-light); font-weight: 700; }
+
+.outline-button.small { font-size: var(--s-1); padding: 5px 12px; }
+.file-button.disabled { opacity: 0.45; pointer-events: none; }
+
+/* Selecting rows */
+.select-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 10px 0 8px; border-bottom: 1px solid var(--rule); font-size: var(--s-1); }
+.select-all { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 700; }
+.select-all input, .file-row .pick { width: 18px; height: 18px; accent-color: var(--ink); margin: 0; }
+.select-actions { display: inline-flex; gap: 16px; }
+.select-actions .text-button { font-size: var(--s-1); padding: 6px 0; }
+.select-actions .danger { color: var(--warn); }
+.select-note { color: var(--muted); }
+
+.files .file-row { grid-template-columns: 18px 1fr auto; gap: 4px 12px; }
+.file-row.picked { background: var(--paper-light); }
+.file-row .pick:disabled { opacity: 0.35; }
+.name-input { font: 700 var(--s0)/1.3 var(--sans); color: var(--ink); background: var(--paper-light); border: 1.5px solid var(--ink); border-radius: 6px; padding: 4px 8px; width: 100%; max-width: 420px; }
+.dialog-list { margin: 8px 0 0; padding-left: 20px; font-size: var(--s-1); }
+.dialog-list li { overflow-wrap: anywhere; }
+.dialog-list .more { list-style: none; color: var(--muted); }
+
+@media (max-width: 560px) {
+  .files .file-row { grid-template-columns: 18px 1fr; }
+  .files .file-row .row-actions { grid-column: 2; }
+}
 
 /* ---------- Help and logs: small underlined text ---------- */
 .help-links {

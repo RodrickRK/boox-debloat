@@ -12,6 +12,8 @@ func TestCleanPath(t *testing.T) {
 		"/sdcard/Books/":            "/sdcard/Books",
 		"/sdcard/Books/../Download": "/sdcard/Download",
 		"sdcard/My Books":           "/sdcard/My Books",
+		"/storage/4A0A-0BED":        "/storage/4A0A-0BED",
+		"/storage/4A0A-0BED/Books/": "/storage/4A0A-0BED/Books",
 	}
 	for in, want := range ok {
 		got, err := cleanPath(in)
@@ -19,7 +21,7 @@ func TestCleanPath(t *testing.T) {
 			t.Errorf("cleanPath(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"/", "/system", "/sdcard/../data", "/sdcardx", "/sdcard/a\nb", "/storage/emulated/0"} {
+	for _, bad := range []string{"/", "/system", "/sdcard/../data", "/sdcardx", "/sdcard/a\nb", "/storage/emulated/0", "/storage", "/storage/self/primary", "/storage/4a0a-0bed", "/storage/4A0A-0BED/../emulated"} {
 		if _, err := cleanPath(bad); err == nil {
 			t.Errorf("cleanPath(%q) should fail", bad)
 		}
@@ -28,11 +30,16 @@ func TestCleanPath(t *testing.T) {
 
 func TestCanDelete(t *testing.T) {
 	for p, want := range map[string]bool{
-		"/sdcard":                false,
-		"/sdcard/Android":        false,
-		"/sdcard/Android/data/x": false,
-		"/sdcard/Books/a.epub":   true,
-		"/sdcard/AndroidBooks":   true,
+		"/sdcard":                         false,
+		"/sdcard/Android":                 false,
+		"/sdcard/Android/data/x":          false,
+		"/sdcard/Books/a.epub":            true,
+		"/sdcard/AndroidBooks":            true,
+		"/sdcard/Books":                   true,
+		"/storage/4A0A-0BED":              false,
+		"/storage/4A0A-0BED/Android/data": false,
+		"/storage/4A0A-0BED/Books":        true,
+		"/system/x":                       false,
 	} {
 		if canDelete(p) != want {
 			t.Errorf("canDelete(%q) = %v", p, !want)
@@ -107,7 +114,7 @@ func TestRecommendedLoads(t *testing.T) {
 	}
 	for _, grp := range g {
 		for _, a := range grp.Apps {
-			if a.Name == "" || len(a.IDs) == 0 || !strings.HasPrefix(a.URL, "https://") {
+			if a.Name == "" || (len(a.IDs) == 0) != a.Plugin || !strings.HasPrefix(a.URL, "https://") {
 				t.Errorf("bad entry: %+v", a)
 			}
 			if strings.Contains(a.URL, "apkpure") {
@@ -123,13 +130,9 @@ func TestDemoFiles(t *testing.T) {
 	if len(parseLs(out)) != 3 {
 		t.Fatalf("demo ls: %q", out)
 	}
-	cmd := "if [ -d " + quote("/sdcard/Books/Manga") + " ]; then rmdir -- x; fi && echo deleted"
-	if out, _ := d.Shell("x", cmd); !strings.Contains(out, "deleted") {
-		t.Fatalf("delete empty folder: %q", out)
-	}
-	cmd = "if [ -d " + quote("/sdcard/Books") + " ]; then rmdir -- x; fi && echo deleted"
-	if out, _ := d.Shell("x", cmd); strings.Contains(out, "deleted") {
-		t.Fatal("should refuse a non-empty folder")
+	out, _ = d.Shell("x", "ls -la "+quote("/storage/4A0A-0BED/"))
+	if len(parseLs(out)) != 3 {
+		t.Fatalf("demo SD card ls: %q", out)
 	}
 }
 
