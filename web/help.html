@@ -40,6 +40,15 @@
       <li>When the tablet asks <strong>Allow USB debugging?</strong>, tap <strong>Allow</strong> and tick <strong>Always allow from this computer</strong>.</li>
       <li>Back in the app, the dot next to <strong>Connected</strong> fills in. Press <strong>Refresh</strong> to check straight away.</li>
     </ol>
+    <h3 id="web">In the browser</h3>
+    <p>The <a href="https://rodrickrk.github.io/boox-debloat" target="_blank" rel="noopener noreferrer">web version</a> works in Chrome and Edge, and in Chrome on an Android phone with a USB-OTG cable. Press <strong>Connect</strong> and pick the tablet from the list your browser shows.</p>
+    <ul>
+      <li><strong>"Another program is using the tablet"</strong>: adb or the Boox Debloat app has the USB connection. Close the app, or run <code>adb kill-server</code>, and press Connect again.</li>
+      <li><strong>The tablet isn't in the list on Windows</strong>: your PC's USB driver doesn't let the browser reach it. <a href="https://github.com/RodrickRK/boox-debloat/releases/latest" target="_blank" rel="noopener noreferrer">Download the app</a>, which works with any driver.</li>
+      <li>The browser keeps its own USB key, so the tablet asks to allow USB debugging once more for the browser. Clearing the site's data means allowing it again.</li>
+      <li>Wi-Fi only works in the app.</li>
+    </ul>
+
     <h3 id="wifi">Use Wi-Fi instead of the cable</h3>
     <p>The tablet and your computer must be on the same Wi-Fi network.</p>
     <ul>

@@ -4,3 +4,6 @@ dist/
 .DS_Store
 .claude/
 reddit-post.md
+site/
+webusb/node_modules/
+webusb/build/

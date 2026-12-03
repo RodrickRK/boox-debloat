@@ -1,14 +1,23 @@
 "use strict";
 
+// The web version (the site) runs the app's server inside this page and
+// talks to the tablet over WebUSB; web.js sets this up before this script.
+const WEB = window.booxWeb || null;
+
 // The secret token is in the page address after "#". It never leaves this
 // computer: the address fragment isn't sent with requests.
-const token = location.hash.slice(1);
+const token = WEB ? "web" : location.hash.slice(1);
 
-// Remember the token so the Help page's icon can link back here.
-try { if (token) localStorage.setItem("boox-debloat-token", token); } catch (_) { /* storage blocked */ }
+// Requests go to the local app, or to the server inside the page.
+const send = WEB ? (url, opts) => WEB.fetch(url, opts) : (url, opts) => fetch(url, opts);
 
-// A new address from the app means a new token: start fresh.
-window.addEventListener("hashchange", () => location.reload());
+if (!WEB) {
+  // Remember the token so the Help page's icon can link back here.
+  try { if (token) localStorage.setItem("boox-debloat-token", token); } catch (_) { /* storage blocked */ }
+
+  // A new address from the app means a new token: start fresh.
+  window.addEventListener("hashchange", () => location.reload());
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -30,7 +39,7 @@ const state = {
 // ---------------------------------------------------------------------------
 
 async function api(path, options = {}) {
-  const res = await fetch("/api/" + path, {
+  const res = await send("/api/" + path, {
     ...options,
     headers: { "X-Token": token, ...(options.headers || {}) },
   });
@@ -147,10 +156,83 @@ function adbInstallBlock(status) {
   return parts;
 }
 
+// ---------------------------------------------------------------------------
+// The web version: connect over USB, or try the demo
+// ---------------------------------------------------------------------------
+
+const demoTablets = [
+  ["c69", "Onyx C69 M Star"],
+  ["x6", "Boyue X6"],
+  ["unknown", "A tablet without a reviewed list (Android 11)"],
+  ["android6", "An older tablet (Android 6)"],
+];
+
+let webError = null; // { kind, message } from the last Connect
+
+const appLink = (text) => el("a", { href: WEB.appURL, target: "_blank", rel: "noopener noreferrer" }, text);
+
+function demoPicker() {
+  const select = el("select", { "aria-label": "Pretend tablet" },
+    ...demoTablets.map(([k, label]) => el("option", { value: k, selected: k === (WEB.demo || "c69") }, label)));
+  return select;
+}
+
+function webConnectBlock() {
+  const tryDemo = () => {
+    const pick = demoPicker();
+    return el("div", { class: "install-row" },
+      el("button", { type: "button", class: "text-button", onclick: () => WEB.startDemo(pick.value) }, "Try the demo"),
+      pick,
+      el("span", { class: "row-why" }, "A pretend tablet. Works in any browser."));
+  };
+  if (!WEB.usb) {
+    return {
+      title: "This browser can't reach USB devices.",
+      body: [
+        el("p", {}, "Open this page in Chrome or Edge on a computer, or in Chrome on an Android phone with a USB-OTG cable. Firefox and Safari can't talk to USB devices."),
+        el("p", {}, "Or ", appLink("download the Boox Debloat app"), ", which works with any browser."),
+        tryDemo(),
+      ],
+    };
+  }
+  const out = el("p", { class: "install-out bad", hidden: !webError });
+  if (webError) {
+    out.append(webError.message);
+    if (webError.kind === "busy" || webError.kind === "driver" || (webError.kind === "cancelled" && WEB.windows)) {
+      out.append(" ", appLink("Download the Boox Debloat app"), webError.kind === "busy" ? " if it keeps happening." : ", which works with any driver.");
+    }
+  }
+  const btn = el("button", { type: "button", class: "button" }, "Connect");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "Connecting…";
+    webError = null;
+    try {
+      await WEB.connect();
+    } catch (err) {
+      webError = { kind: err.kind || "other", message: err.message };
+    }
+    $("message").dataset.key = ""; // redraw with the result
+    await refreshStatus();
+  });
+  return {
+    title: "Plug in your tablet and press Connect.",
+    body: [
+      usbDebugSteps(),
+      el("div", { class: "install-row" }, btn, el("span", { class: "row-why" }, "Your browser asks which device to use. Pick the tablet.")),
+      out,
+      el("p", { class: "row-why" }, "Nothing about your tablet leaves this browser. For Wi-Fi, Firefox or Safari, use the ", appLink("Boox Debloat app"), "."),
+      tryDemo(),
+    ],
+  };
+}
+
 function renderMessage(status) {
   const box = $("message");
   let title, body = [];
-  if (!token) {
+  if (WEB && !status.demo && status.state === "none") {
+    ({ title, body } = webConnectBlock());
+  } else if (!token) {
     title = "This page needs to be opened from the app.";
     body = [el("p", {}, "Run boox-debloat again; it opens the right address for you.")];
   } else if (status.expired) {
@@ -185,7 +267,7 @@ function renderMessage(status) {
     body = [usbDebugSteps(), el("p", { class: "row-why" }, "This page finds the tablet by itself. Press Refresh to check now.")];
   }
   // Only redraw when the message changes, so buttons and links stay put.
-  const key = title + (status.canInstall ? "1" : "");
+  const key = title + (status.canInstall ? "1" : "") + (webError ? webError.message : "");
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.replaceChildren(el("h2", {}, title), ...body,
@@ -199,6 +281,14 @@ function renderVersion(status) {
   $("appVersion").textContent = label;
   $("appVersion").hidden = false;
   document.title = status.version === "dev" ? "Boox Debloat (dev)" : `Boox Debloat ${status.version}`;
+}
+
+// The demo bar in the web version: switch pretend tablets, or leave.
+if (WEB && WEB.demo) {
+  const pick = demoPicker();
+  pick.addEventListener("change", () => WEB.startDemo(pick.value));
+  $("demo").replaceChildren("Demo: nothing is sent to a tablet. ", pick, " ",
+    el("button", { type: "button", class: "text-button", onclick: () => WEB.leaveDemo() }, "Leave the demo"));
 }
 
 function renderDevice(status) {
@@ -228,7 +318,7 @@ function renderTabletTab(status) {
   const f = status.features || {};
   const pic = f.sleepPicture;
   // Wireless debugging needs Android 11 or later.
-  show("wifiBtn", !status.wifi && !status.demo && parseFloat(status.android) >= 11);
+  show("wifiBtn", !WEB && !status.wifi && !status.demo && parseFloat(status.android) >= 11);
   show("pictureForm", !!pic);
   $("screen").style.aspectRatio = pic ? `${pic.width} / ${pic.height}` : "3 / 4";
   $("tablet").classList.toggle("generic", !status.known);
@@ -360,6 +450,24 @@ function setStatus(id, text, kind) {
   p.classList.toggle("good", kind === "good");
 }
 
+// A Files action failed. In the web version, a failure the browser caused
+// (not a wrong name or the like) points to the desktop app, which can.
+function filesError(err) {
+  const msg = err.message === "Failed to fetch" ? "The app isn't running." : err.message;
+  const browserFault = WEB && !(state.status && state.status.demo) && !(err.status >= 400 && err.status < 500);
+  if (!browserFault) {
+    setStatus("filesStatus", msg, "bad");
+    return;
+  }
+  const p = $("filesStatus");
+  p.replaceChildren("Files couldn't do this in the browser. ",
+    el("a", { href: WEB.appURL, target: "_blank", rel: "noopener noreferrer" }, "Download the Boox Debloat app"),
+    ` to manage files. (${msg})`);
+  p.hidden = false;
+  p.classList.add("bad");
+  p.classList.remove("good");
+}
+
 function formatSize(n) {
   if (n < 1000) return n + " B";
   if (n < 1e6) return (n / 1e3).toFixed(0) + " KB";
@@ -369,6 +477,13 @@ function formatSize(n) {
 
 // Uploads with progress. Resolves with the JSON answer or throws its error.
 function upload(path, form, onProgress) {
+  if (WEB) {
+    // Inside the page there's no network upload to measure.
+    return api(path, { method: "POST", body: form }).then((data) => {
+      if (onProgress) onProgress(1);
+      return data;
+    });
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/" + path);
@@ -583,7 +698,7 @@ async function loadFiles(path) {
   try {
     data = await api("files?path=" + encodeURIComponent(path));
   } catch (err) {
-    setStatus("filesStatus", err.message, "bad");
+    filesError(err);
     const root = volumeOf(path).path;
     if (path !== root) return loadFiles(root);
     if (path !== "/sdcard") return loadFiles("/sdcard");
@@ -730,7 +845,7 @@ async function createFolder(name) {
     fm.creating = false;
     setStatus("filesStatus", `Made the folder ${name}.`, "good");
   } catch (err) {
-    setStatus("filesStatus", err.message, "bad");
+    filesError(err);
     fm.creating = false;
   }
   await loadFiles(state.path);
@@ -742,7 +857,7 @@ async function renameEntry(entry, name) {
     if (fm.selected.delete(entry.name)) fm.selected.add(name);
     setStatus("filesStatus", `Renamed ${entry.name} to ${name}.`, "good");
   } catch (err) {
-    setStatus("filesStatus", err.message, "bad");
+    filesError(err);
   }
   fm.renaming = null;
   await loadFiles(state.path);
@@ -784,7 +899,7 @@ async function deletePaths(names) {
   try {
     st = await postJSON("stats", { paths });
   } catch (err) {
-    setStatus("filesStatus", err.message, "bad");
+    filesError(err);
     return;
   }
   setStatus("filesStatus", "");
@@ -816,7 +931,7 @@ async function deletePaths(names) {
         setStatus("filesStatus", `Deleted ${res.deleted} of ${names.length}. Couldn't delete: ${list}.`, "bad");
       }
     } catch (err) {
-      setStatus("filesStatus", err.message, "bad");
+      filesError(err);
     }
   });
   await loadFiles(state.path);
@@ -837,7 +952,7 @@ async function downloadPaths(paths) {
     try {
       st = await postJSON("stats", { paths });
     } catch (err) {
-      setStatus("filesStatus", err.message, "bad");
+      filesError(err);
       return;
     }
     if (st.bytes > 2e9) {
@@ -860,13 +975,20 @@ async function downloadPaths(paths) {
       }
       // The browser fetches it itself and shows its own progress, so a
       // big zip never sits in this page's memory.
-      const a = el("a", { href: "/download/" + job.id, download: job.name, hidden: true });
+      let href = "/download/" + job.id;
+      if (WEB) {
+        const res = await send(href, { headers: { "X-Token": token } });
+        if (!res.ok) throw new Error("The copy from the tablet couldn't be saved.");
+        href = URL.createObjectURL(await res.blob());
+        setTimeout(() => URL.revokeObjectURL(href), 60000);
+      }
+      const a = el("a", { href, download: job.name, hidden: true });
       document.body.append(a);
       a.click();
       a.remove();
       setStatus("filesStatus", `Saving ${job.name}. It's in your browser's downloads.`, "good");
     } catch (err) {
-      setStatus("filesStatus", err.message === "Failed to fetch" ? "The app isn't running." : err.message, "bad");
+      filesError(err);
     }
   });
   renderFiles();
@@ -919,7 +1041,7 @@ async function uploadFiles(files) {
     flash();
     setStatus("filesStatus", `Copied ${label} to ${placeName(state.path)}.`, "good");
   } catch (err) {
-    setStatus("filesStatus", err.message, "bad");
+    filesError(err);
   } finally {
     state.busy = false;
     $("uploadInput").value = "";
@@ -1542,7 +1664,7 @@ let wifiScanTimer = null;
 // The Wi-Fi section shows while no tablet is connected. While it's open,
 // the page looks for tablets announcing wireless debugging on the network.
 function showWifi(status, connected) {
-  const visible = !connected && !!token && status.adb && !status.expired && !status.stopped && status.state !== "nopermission";
+  const visible = !WEB && !connected && !!token && status.adb && !status.expired && !status.stopped && status.state !== "nopermission";
   show("wifi", visible);
   if (visible && !wifiScanTimer) {
     scanWifi();

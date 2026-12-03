@@ -2,6 +2,15 @@
 
 Asked for by the user on 2026-12-04 and grilled the same day. Builds on `universal-and-ui.md`. Ships as **v0.9**, right after v0.8 Universal; Old Android moves to v0.10 and reaches the web build automatically (shared rules).
 
+**v0.9 built 2026-12-04 on branch `v0.9-web`.** Checked in the browser in demo mode (C69, Android 6, apply, Files upload and zip download). **Not yet run against a real tablet over WebUSB.**
+
+How it was built, and where it differs from below:
+- **The whole server runs in the page**, not just the rules. `web_js.go` (build tag `js && wasm`) starts the same `Server` and hands each `/api/` request to its `http.Handler` in-process (`booxGo.request`). `app.js` only swaps `fetch` for `booxWeb.fetch`, so no `api.js` layer was needed.
+- **The `Backend` is `webBackend`**, which calls `booxAdb` in `webusb/src/web.js` (Tango 2.x: shell protocol with exit codes, sync push/pull, `pm install` from `/data/local/tmp`). Wi-Fi calls return "use the app".
+- **Temporary files live in an in-memory file system** (`webusb/src/memfs.js`) that Go's runtime uses as `globalThis.fs`, so uploads, installs, zips and backups work unchanged. Backups and the unreviewed-removals list (`~/.config/`) are kept in localStorage between visits.
+- **The demo is the same Go demo backend**, chosen with `?demo=c69|x6|unknown|android6`; the demo bar switches tablets or leaves.
+- Build: `scripts/build-site.sh` → `site/` (about 3 MB gzipped, mostly the WebAssembly). Deploy: `.github/workflows/pages.yml` on `v*` tags. **Pages has to be turned on once**: repo Settings → Pages → Source: GitHub Actions.
+
 ## Goal
 
 Debloat a tablet from a web page, without downloading or running the app. Plug the tablet into the computer, open the site, click Connect.

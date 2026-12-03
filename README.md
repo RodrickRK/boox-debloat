@@ -8,7 +8,22 @@ It was made for the **Onyx Boox C69 M Star** (Star Education edition) and has a 
 
 It also installs apps from APK files, suggests e-ink friendly apps, and lets you browse, copy and delete files on the tablet and its SD card.
 
-It runs on your computer, opens in your browser, and talks to the tablet over USB or Wi-Fi.
+**Use it in your browser:** open [rodrickrk.github.io/boox-debloat](https://rodrickrk.github.io/boox-debloat) in Chrome or Edge, plug in the tablet and press **Connect**. Nothing to install, and nothing about your tablet leaves the browser. **Try the demo** there works in any browser, phones included.
+
+Or **download the app**, which runs on your computer and opens in your browser. Use the app for Wi-Fi, for Firefox or Safari, if your Windows PC's USB driver doesn't let the browser reach the tablet, or to work offline. See [Web or app](#web-or-app).
+
+## Web or app
+
+Both do the same things with the same safety rules: the web version is the app's own code, built to run in the page.
+
+| | Web | App |
+|---|---|---|
+| Debloat, restore, install apps, sleep picture, Help add this tablet | yes | yes |
+| Files | yes; if the browser can't do something, it says to use the app | yes |
+| Wi-Fi | no (browsers can't open network connections to the tablet) | yes |
+| Browsers | Chrome, Edge, Chrome on Android | any |
+
+The web version can't connect while adb or the app is using the tablet. Close the app, or run `adb kill-server`, then press **Connect** again.
 
 ## What it changes
 
@@ -350,6 +365,15 @@ go build -o boox-debloat .
 ```
 
 Releases are built with [GoReleaser](https://goreleaser.com) when a `v*` tag is pushed. See `.goreleaser.yaml`.
+
+The web version needs Go and Node.js:
+
+```bash
+scripts/build-site.sh
+node scripts/serve-site.mjs
+```
+
+It builds the app's server to WebAssembly (`web_js.go`), bundles the WebUSB bridge in `webusb/` ([Tango](https://github.com/yume-chan/ya-webadb), MIT) and puts the page in `site/`. Each `v*` tag publishes it to GitHub Pages (`.github/workflows/pages.yml`).
 
 ## Licence
 
