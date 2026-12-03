@@ -1,6 +1,12 @@
 # Universal tablets and new UI plan
 
-Decided with the user on 2026-12-03/04 (grill session). Nothing built yet. PR #1 (Boyue X6, by ipiyushdwivedi) is still open, on hold.
+Decided with the user on 2026-12-03/04 (grill session). **v0.8 built 2026-12-04 on branch `v0.8-universal`** (local, not pushed); PR #1 merged on GitHub and into the branch. Tested in demo mode (c69, x6, unknown, android6) and with `go test`; not yet run on a real tablet.
+
+Changes from the plan while building:
+- **No `tier` field.** The `remove` list already is the reviewed bloat tier and `disable` the optional one, so a tier field would repeat it.
+- **The X6 matches on model + a package** (`com.boyue.app.byreader`) instead of brand, because the X6's real `ro.product.brand` isn't known. `brand` is supported for later files.
+- **The `runner` seam already existed** as the `Backend` interface in `adb.go`, so no new interface was needed for the web build.
+- Unreviewed apps can be removed or brought back, not turned off.
 
 ## Starting point
 
