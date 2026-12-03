@@ -59,39 +59,58 @@ func listPackages(b Backend, serial string, flags ...string) (map[string]bool, e
 	return set, nil
 }
 
-// readStates returns the state of every package the catalog knows about.
-func readStates(b Backend, serial string, c *Catalog) (map[string]string, error) {
-	enabled, err := listPackages(b, serial, "--user", "0", "-e")
-	if err != nil {
-		return nil, err
+// pkgSets is one reading of the tablet's package lists.
+type pkgSets struct {
+	enabled, disabled, everything, added map[string]bool
+}
+
+func readSets(b Backend, serial string) (pkgSets, error) {
+	var p pkgSets
+	var err error
+	if p.enabled, err = listPackages(b, serial, "--user", "0", "-e"); err != nil {
+		return p, err
 	}
-	disabled, err := listPackages(b, serial, "--user", "0", "-d")
-	if err != nil {
-		return nil, err
+	if p.disabled, err = listPackages(b, serial, "--user", "0", "-d"); err != nil {
+		return p, err
 	}
-	everything, err := listPackages(b, serial, "-u")
-	if err != nil {
-		return nil, err
+	if p.everything, err = listPackages(b, serial, "-u"); err != nil {
+		return p, err
 	}
 	// Apps installed after the firmware (like Play Store here) lose their
 	// APK when removed: Android keeps only a record and the data, and
 	// install-existing can't bring them back. Count those as missing.
-	added, err := listPackages(b, serial, "-u", "-3")
+	if p.added, err = listPackages(b, serial, "-u", "-3"); err != nil {
+		return p, err
+	}
+	return p, nil
+}
+
+func (p pkgSets) state(id string) string {
+	switch {
+	case p.enabled[id]:
+		return stateEnabled
+	case p.disabled[id]:
+		return stateDisabled
+	case p.everything[id] && !p.added[id]:
+		return stateRemoved
+	default:
+		return stateMissing
+	}
+}
+
+// readStates returns the state of every package the catalog knows about,
+// and of any extra apps given.
+func readStates(b Backend, serial string, c *Catalog, extra ...App) (map[string]string, error) {
+	p, err := readSets(b, serial)
 	if err != nil {
 		return nil, err
 	}
 	states := map[string]string{}
 	for _, a := range c.all() {
-		switch {
-		case enabled[a.ID]:
-			states[a.ID] = stateEnabled
-		case disabled[a.ID]:
-			states[a.ID] = stateDisabled
-		case everything[a.ID] && !added[a.ID]:
-			states[a.ID] = stateRemoved
-		default:
-			states[a.ID] = stateMissing
-		}
+		states[a.ID] = p.state(a.ID)
+	}
+	for _, a := range extra {
+		states[a.ID] = p.state(a.ID)
 	}
 	return states, nil
 }
@@ -114,20 +133,57 @@ func playChanges(states map[string]string) []Change {
 	return out
 }
 
+// rules is what a request may do on this tablet.
+type rules struct {
+	SDK        int
+	Unreviewed map[string]bool // apps that may be removed behind warnings
+	// Acknowledged: the person ticked "I understand this may break features
+	// on my tablet". Confirm: what they typed on Android 5 to 7 ("REMOVE").
+	Acknowledged bool
+	Confirm      string
+}
+
+const strictConfirm = "REMOVE"
+
 // validate checks every change before anything is sent to the tablet.
 // Protected apps can only ever be restored or enabled.
-func validate(c *Catalog, changes []Change) error {
+func validate(c *Catalog, changes []Change, r rules) error {
 	if len(changes) == 0 {
 		return fmt.Errorf("no changes to apply")
 	}
 	for _, ch := range changes {
+		switch ch.Action {
+		case actRestore, actEnable, actRemove, actDisable:
+		default:
+			return fmt.Errorf("unknown action %q", ch.Action)
+		}
+		removing := ch.Action == actRemove || ch.Action == actDisable
+		if removing && !canRemove(r.SDK) {
+			return fmt.Errorf("this Android version can't remove or turn off apps without root, so nothing was changed")
+		}
+		if removing && c.kept(ch.ID) {
+			return fmt.Errorf("%s is always kept: the tablet needs it", ch.ID)
+		}
 		g := c.group(ch.ID)
 		if g == "" {
-			return fmt.Errorf("%s isn't on this tool's list, so it can't be changed here", ch.ID)
+			if !r.Unreviewed[ch.ID] {
+				return fmt.Errorf("%s isn't on this tool's list, so it can't be changed here", ch.ID)
+			}
+			switch ch.Action {
+			case actRestore, actEnable:
+				continue
+			case actDisable:
+				return fmt.Errorf("%s isn't reviewed for this tablet; it can only be removed, with the warnings", ch.ID)
+			}
+			if !r.Acknowledged {
+				return fmt.Errorf("%s isn't reviewed for this tablet. Tick the box that says you understand it may break features", ch.ID)
+			}
+			if strictAndroid(r.SDK) && r.Confirm != strictConfirm {
+				return fmt.Errorf("on this Android version, type %s to remove apps that aren't reviewed", strictConfirm)
+			}
+			continue
 		}
 		switch ch.Action {
-		case actRestore, actEnable:
-			// Allowed for every listed app.
 		case actRemove:
 			if g == groupGoogle {
 				return fmt.Errorf("%s is removed with De-Google, together with the rest of Google", ch.ID)
@@ -139,20 +195,29 @@ func validate(c *Catalog, changes []Change) error {
 			if g != groupDisable {
 				return fmt.Errorf("%s can't be turned off with this tool", ch.ID)
 			}
-		default:
-			return fmt.Errorf("unknown action %q", ch.Action)
 		}
 	}
 	return nil
 }
 
+// restoreArgs is the command that brings back an app removed for the user.
+func restoreArgs(sdk int, id string) []string {
+	if sdk >= sdkNougat {
+		return []string{"cmd", "package", "install-existing", id}
+	}
+	return []string{"pm", "install-existing", id}
+}
+
 // applyChange runs one change and checks adb's answer. It refuses to remove
 // or turn off anything the tablet needs, whatever the caller asked.
-func applyChange(b Backend, c *Catalog, serial string, ch Change) Result {
+func applyChange(b Backend, c *Catalog, serial string, sdk int, ch Change) Result {
 	switch ch.Action {
 	case actRemove, actRemoveKeep, actDisable:
 		if c.kept(ch.ID) {
 			return Result{ID: ch.ID, Action: ch.Action, Message: "The tablet needs this app, so it's always kept."}
+		}
+		if !canRemove(sdk) {
+			return Result{ID: ch.ID, Action: ch.Action, Message: "This Android version can't remove apps without root."}
 		}
 	}
 	var args []string
@@ -163,7 +228,7 @@ func applyChange(b Backend, c *Catalog, serial string, ch Change) Result {
 	case actRemoveKeep:
 		args, want = []string{"pm", "uninstall", "-k", "--user", "0", ch.ID}, "Success"
 	case actRestore:
-		args, want = []string{"cmd", "package", "install-existing", ch.ID}, "installed for user"
+		args, want = restoreArgs(sdk, ch.ID), "installed for user"
 	case actDisable:
 		args, want = []string{"pm", "disable-user", "--user", "0", ch.ID}, "disabled"
 	case actEnable:

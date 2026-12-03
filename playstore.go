@@ -127,7 +127,10 @@ func (s *Server) handleInstallPlay(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dev, ok := s.readyDevice(w, true)
-	if !ok || !s.onyxOnly(w, dev.Serial) {
+	if !ok {
+		return
+	}
+	if cat, _, ok := s.catalogOrErr(w, dev.Serial); !ok || !needFeature(w, cat, cat.Features.PlayStore) {
 		return
 	}
 	s.log.add("Checking Play Store file %s", hdr.Filename)

@@ -1,24 +1,19 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"sort"
 	"strings"
 )
 
-//go:embed apps.json
-var appsJSON []byte
-
-// apps_x6.json is the Boyue-built X6 (Android 8.1). Its lists were checked
-// on a real X6, firmware Read-V3.1.0.
+// devices holds one file per reviewed tablet. c69.json is the default: its
+// lists are what demo mode shows first.
 //
-//go:embed apps_x6.json
-var appsX6JSON []byte
-
-// catalogFiles are the supported tablets, in order. The first is the default:
-// it's shown, read-only, when an unsupported device is connected.
-var catalogFiles = [][]byte{appsJSON, appsX6JSON}
+//go:embed devices/*.json
+var deviceFiles embed.FS
 
 // App is one Android package the tool knows about.
 type App struct {
@@ -32,19 +27,44 @@ type App struct {
 	KeepData bool `json:"keepData,omitempty"`
 }
 
-// Catalog holds the app lists from apps.json.
+// Match says which tablets a device file is for. Every list that's given
+// must match: the model, and the brand or maker if listed, and every
+// package in Packages must be on the tablet. Packages tells apart tablets
+// that share a generic model name, like "X6".
+type Match struct {
+	Model    []string `json:"model"`
+	Brand    []string `json:"brand,omitempty"`
+	Packages []string `json:"packages,omitempty"`
+}
+
+// SleepPicture is the size of the tablet's sleep screen.
+type SleepPicture struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
+// Features are the parts that only work on some firmware. Someone checked
+// each one on a real tablet; a tablet without a device file gets none.
+type Features struct {
+	SleepPicture *SleepPicture `json:"sleepPicture,omitempty"`
+	SleepCheck   bool          `json:"sleepCheck,omitempty"` // warn when Onyx sync (ksync) is removed
+	DeGoogle     bool          `json:"deGoogle,omitempty"`
+	PlayStore    bool          `json:"playStore,omitempty"` // the Google Play switch and Play Store install
+}
+
+// Catalog is one tablet's app lists and features.
 type Catalog struct {
-	Model string `json:"model"`
-	// Name is what the page calls the tablet, like "C69 M Star".
-	Name string `json:"name"`
-	// OnyxExtras turns on the parts that only work on Onyx firmware: the
-	// sleep-picture setter, the sleep-screen check, De-Google and the Google
-	// Play switch.
-	OnyxExtras bool  `json:"onyxExtras,omitempty"`
-	Remove     []App `json:"remove"`
-	Disable    []App `json:"disable"`
-	Protected  []App `json:"protected"`
-	Google     []App `json:"google"` // only removed through De-Google
+	Name     string   `json:"name"`
+	Match    Match    `json:"match"`
+	Features Features `json:"features"`
+	// The remove list is the reviewed "bloat" tier: removed on a real
+	// tablet with nothing breaking. Disable holds optional apps.
+	Remove    []App `json:"remove"`
+	Disable   []App `json:"disable"`
+	Protected []App `json:"protected"`
+	Google    []App `json:"google"` // only removed through De-Google
+	// Unknown marks the stand-in list for a tablet without a device file.
+	Unknown bool `json:"-"`
 }
 
 const (
@@ -83,8 +103,13 @@ var neverTouch = map[string]bool{
 	"com.android.documentsui":                 true,
 }
 
+// loadCatalog returns the default tablet's lists (the C69).
 func loadCatalog() (*Catalog, error) {
-	return parseCatalog(appsJSON)
+	cats, err := loadCatalogs()
+	if err != nil {
+		return nil, err
+	}
+	return cats[0], nil
 }
 
 func parseCatalog(data []byte) (*Catalog, error) {
@@ -92,49 +117,90 @@ func parseCatalog(data []byte) (*Catalog, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("reading the app list: %w", err)
 	}
-	if c.Model == "" {
-		return nil, fmt.Errorf("an app list has no model")
+	if c.Name == "" || len(c.Match.Model) == 0 {
+		return nil, fmt.Errorf("a device file needs a name and at least one model")
 	}
 	return &c, nil
 }
 
-// loadCatalogs reads every supported tablet's app list.
+// loadCatalogs reads every device file, the C69 first.
 func loadCatalogs() ([]*Catalog, error) {
-	out := make([]*Catalog, 0, len(catalogFiles))
+	names, err := fs.Glob(deviceFiles, "devices/*.json")
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if (names[i] == "devices/c69.json") != (names[j] == "devices/c69.json") {
+			return names[i] == "devices/c69.json"
+		}
+		return names[i] < names[j]
+	})
+	out := make([]*Catalog, 0, len(names))
 	seen := map[string]bool{}
-	for _, data := range catalogFiles {
-		c, err := parseCatalog(data)
+	for _, n := range names {
+		data, err := deviceFiles.ReadFile(n)
 		if err != nil {
 			return nil, err
 		}
-		if seen[c.Model] {
-			return nil, fmt.Errorf("two app lists are for %s", c.Model)
+		c, err := parseCatalog(data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", n, err)
 		}
-		seen[c.Model] = true
+		if seen[c.Name] {
+			return nil, fmt.Errorf("two device files are called %s", c.Name)
+		}
+		seen[c.Name] = true
 		out = append(out, c)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no device files")
 	}
 	return out, nil
 }
 
-// catalogFor returns the app list for a model, or nil if it isn't supported.
-func catalogFor(cats []*Catalog, model string) *Catalog {
+// matches reports whether a device file is for this tablet.
+func (c *Catalog) matches(t tabletInfo) bool {
+	if !hasFold(c.Match.Model, t.Model) {
+		return false
+	}
+	if len(c.Match.Brand) > 0 && !hasFold(c.Match.Brand, t.Brand) && !hasFold(c.Match.Brand, t.Maker) {
+		return false
+	}
+	for _, p := range c.Match.Packages {
+		if !t.Packages[p] {
+			return false
+		}
+	}
+	return true
+}
+
+func hasFold(list []string, v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, x := range list {
+		if strings.EqualFold(x, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// catalogFor returns the reviewed lists for a tablet, or nil.
+func catalogFor(cats []*Catalog, t tabletInfo) *Catalog {
 	for _, c := range cats {
-		if c.Model == model {
+		if c.matches(t) {
 			return c
 		}
 	}
 	return nil
 }
 
-// supportedNames lists the supported tablets for messages, like "C69 M Star or X6 (Boyue)".
+// supportedNames lists the reviewed tablets for messages, like "C69 M Star or X6 (Boyue)".
 func supportedNames(cats []*Catalog) string {
 	names := make([]string, 0, len(cats))
 	for _, c := range cats {
-		name := c.Name
-		if name == "" {
-			name = c.Model
-		}
-		names = append(names, name)
+		names = append(names, c.Name)
 	}
 	if len(names) < 2 {
 		return strings.Join(names, "")
@@ -169,7 +235,7 @@ func (c *Catalog) group(id string) string {
 
 // kept reports whether a package must never be removed or turned off.
 func (c *Catalog) kept(id string) bool {
-	return neverTouch[id] || c.group(id) == groupProtected
+	return neverTouch[id] || lockedPrefix(id) || c.group(id) == groupProtected
 }
 
 // all returns every app in the catalog.

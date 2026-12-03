@@ -86,13 +86,13 @@ func TestDegoogleChanges(t *testing.T) {
 
 func TestGoogleOnlyThroughDegoogle(t *testing.T) {
 	c := testCatalog(t)
-	if err := validate(c, []Change{{"com.google.android.gms", actRemove}}); err == nil {
+	if err := validate(c, []Change{{"com.google.android.gms", actRemove}}, rules{SDK: 30}); err == nil {
 		t.Error("removing Play services through Apply should be refused")
 	}
-	if err := validate(c, []Change{{"com.google.android.safetycore", actRemoveKeep}}); err == nil {
+	if err := validate(c, []Change{{"com.google.android.safetycore", actRemoveKeep}}, rules{SDK: 30}); err == nil {
 		t.Error("the page must not be able to send remove-keep-data")
 	}
-	if err := validate(c, []Change{{"com.google.android.gms", actRestore}}); err != nil {
+	if err := validate(c, []Change{{"com.google.android.gms", actRestore}}, rules{SDK: 30}); err != nil {
 		t.Errorf("restoring Google should be allowed: %v", err)
 	}
 }
@@ -105,7 +105,7 @@ func TestApplyChangeRefusesKeptApps(t *testing.T) {
 		{"com.onyx.android.ksync", actRemove},
 		{"com.android.permissioncontroller", actDisable},
 	} {
-		if r := applyChange(d, c, "DEMO-C69", ch); r.OK {
+		if r := applyChange(d, c, "DEMO-C69", 30, ch); r.OK {
 			t.Errorf("%v went through", ch)
 		}
 	}
@@ -115,7 +115,7 @@ func TestRestoreOfAddedAppIsReportedAsFailed(t *testing.T) {
 	c := testCatalog(t)
 	d := newDemoBackend(c)
 	id := "com.google.android.safetycore"
-	if r := applyChange(d, c, "DEMO-C69", Change{id, actRemoveKeep}); !r.OK {
+	if r := applyChange(d, c, "DEMO-C69", 30, Change{id, actRemoveKeep}); !r.OK {
 		t.Fatalf("remove: %s", r.Message)
 	}
 	states, err := readStates(d, "DEMO-C69", c)
@@ -125,7 +125,7 @@ func TestRestoreOfAddedAppIsReportedAsFailed(t *testing.T) {
 	if states[id] != stateMissing {
 		t.Fatalf("an added app removed for user 0 has no APK left; want missing, got %s", states[id])
 	}
-	if r := applyChange(d, c, "DEMO-C69", Change{id, actRestore}); r.OK {
+	if r := applyChange(d, c, "DEMO-C69", 30, Change{id, actRestore}); r.OK {
 		t.Fatal("install-existing claims success, but there's nothing to restore")
 	}
 }

@@ -193,7 +193,43 @@ func (a *adbBackend) RestartServer() error {
 // Demo backend
 // ---------------------------------------------------------------------------
 
+// demoTablet is one pretend tablet for demo mode.
+type demoTablet struct {
+	Key      string // what -demo-tablet takes
+	Serial   string
+	Model    string
+	Brand    string
+	Firmware string
+	Release  string
+	SDK      int
+	Phone    bool
+	Launcher string
+	Extra    []string // more firmware apps, shown as unreviewed
+}
+
+var demoTablets = []demoTablet{
+	{Key: "c69", Serial: "DEMO-C69", Model: "C69_M_STAR", Brand: "Onyx", Firmware: "2023-07-20_17-44_3.2.2-bridge_1d80e860a", Release: "11", SDK: 30,
+		Launcher: "com.onyx", Extra: []string{"com.android.calculator2", "com.android.deskclock", "com.android.soundrecorder", "com.android.bluetooth"}},
+	{Key: "x6", Serial: "DEMO-X6", Model: "X6", Brand: "Boyue", Firmware: "Read-V3.1.0", Release: "8.1.0", SDK: 27,
+		Launcher: "com.boyue.app.byreader", Extra: []string{"com.android.calculator2", "com.android.deskclock", "com.android.bluetooth"}},
+	{Key: "unknown", Serial: "DEMO-INKPAD", Model: "Inkpad Lite", Brand: "Generic", Firmware: "1.4.2", Release: "11", SDK: 30,
+		Launcher: "com.example.ereader.home", Extra: []string{"com.example.ereader.home", "com.example.ereader.store", "com.example.ereader.cloud", "com.android.calculator2", "com.android.deskclock", "com.android.bluetooth", "com.android.providers.media"}},
+	{Key: "android6", Serial: "DEMO-OLD6", Model: "Reader 6 Pro", Brand: "Generic", Firmware: "6.0-20170311", Release: "6.0.1", SDK: 23,
+		Launcher: "com.example.oldreader.home", Extra: []string{"com.example.oldreader.home", "com.example.oldreader.shop", "com.android.calculator2", "com.android.providers.media"}},
+}
+
+// demoTabletFor returns the pretend tablet for a -demo-tablet value.
+func demoTabletFor(key string) (demoTablet, bool) {
+	for _, t := range demoTablets {
+		if t.Key == key {
+			return t, true
+		}
+	}
+	return demoTablet{}, false
+}
+
 type demoBackend struct {
+	tab   demoTablet
 	mu    sync.Mutex          // downloads copy without the server lock
 	state map[string]string   // package -> enabled | disabled | removed
 	added map[string]bool     // installed after the firmware: removing deletes the APK
@@ -201,8 +237,21 @@ type demoBackend struct {
 	files map[string][]string // folder -> "d name" or "f name size"
 }
 
+// newDemoBackend is the default pretend tablet: the C69 with its own lists.
 func newDemoBackend(c *Catalog) *demoBackend {
+	return newDemoTablet(demoTablets[0], c)
+}
+
+// newDemoTablet makes a pretend tablet. c is its device file, or nil for a
+// tablet without one, which then gets the generic extras.
+func newDemoTablet(t demoTablet, c *Catalog) *demoBackend {
+	if c == nil {
+		c = &Catalog{Remove: genericRemove}
+		c.Remove = append(append([]App(nil), genericRemove...), genericNoPhone...)
+		c.Protected = []App{{ID: "com.android.webview"}, {ID: "com.android.documentsui"}, {ID: "com.android.inputmethod.latin"}}
+	}
 	d := &demoBackend{
+		tab:   t,
 		state: map[string]string{},
 		added: map[string]bool{playStorePkg: true},
 		user: map[string]string{
@@ -240,6 +289,18 @@ func newDemoBackend(c *Catalog) *demoBackend {
 	for _, a := range c.Protected {
 		d.state[a.ID] = "enabled"
 	}
+	for _, p := range append([]string{"android", "com.android.settings", "com.android.systemui", t.Launcher}, t.Extra...) {
+		d.state[p] = "enabled"
+	}
+	if c.Features.SleepCheck {
+		d.c69Extras(c)
+	}
+	return d
+}
+
+// c69Extras sets up the C69's own story: ksync removed by an older guide,
+// no Play Store, and Google extras for De-Google to show.
+func (d *demoBackend) c69Extras(c *Catalog) {
 	// Show the most common problem: ksync removed by an older guide.
 	d.state["com.onyx.android.ksync"] = "removed"
 	// Like the real Star Education firmware: no Play Store at all, and
@@ -256,16 +317,24 @@ func newDemoBackend(c *Catalog) *demoBackend {
 			d.added[a.ID] = true
 		}
 	}
-	for _, p := range []string{"android", "com.android.settings", "com.android.systemui", "org.koreader.launcher"} {
-		d.state[p] = "enabled"
+}
+
+func (d *demoBackend) props() map[string]string {
+	return map[string]string{
+		"ro.product.model":         d.tab.Model,
+		"ro.product.brand":         d.tab.Brand,
+		"ro.product.manufacturer":  d.tab.Brand,
+		"ro.build.display.id":      d.tab.Firmware,
+		"ro.build.version.release": d.tab.Release,
+		"ro.build.version.sdk":     strconv.Itoa(d.tab.SDK),
+		"ro.product.cpu.abi":       "arm64-v8a",
 	}
-	return d
 }
 
 func (d *demoBackend) Available() bool { return true }
 
 func (d *demoBackend) Devices() ([]DeviceEntry, error) {
-	return []DeviceEntry{{Serial: "DEMO-C69", State: "device"}}, nil
+	return []DeviceEntry{{Serial: d.tab.Serial, State: "device"}}, nil
 }
 
 func (d *demoBackend) Shell(serial string, args ...string) (string, error) {
@@ -278,14 +347,37 @@ func (d *demoBackend) Shell(serial string, args ...string) (string, error) {
 		last = args[len(args)-1]
 	}
 	switch {
-	case cmd == "getprop ro.product.model":
-		return "C69_M_STAR\n", nil
-	case cmd == "getprop ro.build.display.id":
-		return "2023-07-20_17-44_3.2.2-bridge_1d80e860a\n", nil
-	case cmd == "getprop ro.product.cpu.abi":
-		return "arm64-v8a\n", nil
-	case cmd == "getprop ro.build.version.release":
-		return "11\n", nil
+	case cmd == "getprop":
+		var b strings.Builder
+		for k, v := range d.props() {
+			fmt.Fprintf(&b, "[%s]: [%s]\n", k, v)
+		}
+		return b.String(), nil
+	case strings.HasPrefix(cmd, "getprop "):
+		return d.props()[last] + "\n", nil
+	case cmd == "pm list features":
+		out := "feature:android.hardware.touchscreen\nfeature:android.hardware.wifi\n"
+		if d.tab.Phone {
+			out += "feature:android.hardware.telephony\n"
+		}
+		return out, nil
+	case strings.HasPrefix(cmd, "cmd package resolve-activity"):
+		return "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n" + d.tab.Launcher + "/.Home\n", nil
+	case cmd == "settings get secure default_input_method":
+		return "com.android.inputmethod.latin/.LatinIME\n", nil
+	case cmd == "pm list packages -s -u":
+		var b strings.Builder
+		for p := range d.state {
+			if !d.added[p] {
+				b.WriteString("package:" + p + "\n")
+			}
+		}
+		return b.String(), nil
+	case strings.HasPrefix(cmd, "pm install-existing "):
+		if !d.added[last] {
+			d.state[last] = "enabled"
+		}
+		return "Package " + last + " installed for user: 0\n", nil
 	case cmd == userAppsCmd:
 		var b strings.Builder
 		for p, v := range d.user {

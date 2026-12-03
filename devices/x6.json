@@ -1,6 +1,7 @@
 {
-  "model": "X6",
   "name": "X6 (Boyue)",
+  "match": { "model": ["X6"], "packages": ["com.boyue.app.byreader"] },
+  "features": {},
   "remove": [
     { "id": "com.DeviceTest", "name": "Factory device test", "why": "Screen, button and battery tests used on the production line" },
     { "id": "com.cghs.stresstest", "name": "Factory stress test", "why": "Reboot and endurance tests from the production line. It keeps running in the background" },

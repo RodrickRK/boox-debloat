@@ -60,12 +60,12 @@ func TestValidate(t *testing.T) {
 		{Change{"com.onyx.mail", "wipe"}, false},
 	}
 	for _, tc := range cases {
-		err := validate(c, []Change{tc.change})
+		err := validate(c, []Change{tc.change}, rules{SDK: 30})
 		if (err == nil) != tc.ok {
 			t.Errorf("%v: got err=%v, want ok=%v", tc.change, err, tc.ok)
 		}
 	}
-	if validate(c, nil) == nil {
+	if validate(c, nil, rules{SDK: 30}) == nil {
 		t.Error("an empty change list should be rejected")
 	}
 }
@@ -88,7 +88,7 @@ func TestDemoApplyAndRestore(t *testing.T) {
 		{"com.android.nfc", actDisable},
 		{"com.onyx.android.ksync", actRestore},
 	} {
-		if r := applyChange(d, c, serial, ch); !r.OK {
+		if r := applyChange(d, c, serial, 30, ch); !r.OK {
 			t.Fatalf("%v failed: %s", ch, r.Message)
 		}
 	}
@@ -130,7 +130,7 @@ func TestPlayChanges(t *testing.T) {
 	if len(got) != 2 || got[0] != (Change{"com.google.android.gms", actRestore}) || got[1] != (Change{"com.android.vending", actEnable}) {
 		t.Fatalf("unexpected: %+v", got)
 	}
-	if err := validate(testCatalog(t), got); err != nil {
+	if err := validate(testCatalog(t), got, rules{SDK: 30}); err != nil {
 		t.Fatalf("play changes should pass validation: %v", err)
 	}
 	if n := len(playChanges(map[string]string{"com.android.vending": stateMissing})); n != 0 {

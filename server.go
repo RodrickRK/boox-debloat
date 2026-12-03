@@ -43,6 +43,8 @@ type Server struct {
 	lastDev    statusResp
 	installing atomic.Bool // an adb download is running
 	dl         downloads   // file downloads being copied from the tablet
+	tablets    map[string]tabletCache
+	unrev      unrevStore // unreviewed apps this tool removed, for Restore all
 }
 
 func (s *Server) routes() http.Handler {
@@ -128,21 +130,28 @@ func (s *Server) api(method string, h http.HandlerFunc) http.HandlerFunc {
 // ---------------------------------------------------------------------------
 
 type statusResp struct {
-	Adb        bool   `json:"adb"`
-	State      string `json:"state"` // none, unauthorized, nopermission, offline, multiple, device
-	Serial     string `json:"serial,omitempty"`
-	Wifi       bool   `json:"wifi,omitempty"` // connected over Wi-Fi, not USB
-	Model      string `json:"model,omitempty"`
-	Firmware   string `json:"firmware,omitempty"`
-	Android    string `json:"android,omitempty"`
-	Supported  bool   `json:"supported"`
-	Expected   string `json:"expected"`
-	Name       string `json:"name,omitempty"`       // the page's name for a supported tablet
-	OnyxExtras bool   `json:"onyxExtras,omitempty"` // Onyx-only features apply
-	Demo       bool   `json:"demo"`
-	Version    string `json:"version"`
-	OS         string `json:"os"`
-	CanInstall bool   `json:"canInstall,omitempty"` // adb is missing and can be downloaded from Google
+	Adb      bool   `json:"adb"`
+	State    string `json:"state"` // none, unauthorized, nopermission, offline, multiple, device
+	Serial   string `json:"serial,omitempty"`
+	Wifi     bool   `json:"wifi,omitempty"` // connected over Wi-Fi, not USB
+	Model    string `json:"model,omitempty"`
+	Firmware string `json:"firmware,omitempty"`
+	Android  string `json:"android,omitempty"`
+	SDK      int    `json:"sdk,omitempty"`
+	// Supported: a tablet is connected and the tool can work with it. Every
+	// tablet can; Known says whether it has a reviewed device file.
+	Supported  bool     `json:"supported"`
+	Known      bool     `json:"known"`
+	Expected   string   `json:"expected"`
+	Name       string   `json:"name,omitempty"` // the page's name for the tablet
+	Features   Features `json:"features"`
+	CanRemove  bool     `json:"canRemove"` // Android 5 and later
+	Strict     bool     `json:"strict"`    // Android 5 to 7: extra warnings
+	Phone      bool     `json:"phone,omitempty"`
+	Demo       bool     `json:"demo"`
+	Version    string   `json:"version"`
+	OS         string   `json:"os"`
+	CanInstall bool     `json:"canInstall,omitempty"` // adb is missing and can be downloaded from Google
 }
 
 // pickDevice chooses the tablet to work with. Caller must hold s.mu.
@@ -214,12 +223,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Serial = dev.Serial
 	resp.Wifi = isWifiSerial(dev.Serial)
-	resp.Model = s.prop(dev.Serial, "ro.product.model")
-	resp.Firmware = s.prop(dev.Serial, "ro.build.display.id")
-	resp.Android = s.prop(dev.Serial, "ro.build.version.release")
-	if c := catalogFor(s.cats, resp.Model); c != nil {
-		resp.Supported, resp.Name, resp.OnyxExtras = true, c.Name, c.OnyxExtras
+	cat, t, err := s.catalogOf(dev.Serial)
+	if err != nil {
+		s.log.add("Reading the tablet: %v", err)
+		s.noteConn(resp)
+		writeJSON(w, http.StatusOK, resp)
+		return
 	}
+	resp.Model, resp.Firmware, resp.Android, resp.SDK, resp.Phone = t.Model, t.Firmware, t.Android, t.SDK, t.Phone
+	resp.Supported, resp.Known, resp.Name, resp.Features = true, !cat.Unknown, cat.Name, cat.Features
+	resp.CanRemove, resp.Strict = canRemove(t.SDK), strictAndroid(t.SDK)
 	s.noteConn(resp)
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -246,15 +259,18 @@ func (s *Server) noteConn(r statusResp) {
 		if r.Wifi {
 			via = "Wi-Fi"
 		}
-		s.log.add("Connected over %s: %s, %s, Android %s, supported: %v", via, r.Model, r.Firmware, r.Android, r.Supported)
+		s.log.add("Connected over %s: %s, %s, Android %s (SDK %d), reviewed: %v", via, r.Model, r.Firmware, r.Android, r.SDK, r.Known)
 	default:
 		s.log.add("Tablet: %s", r.State)
 	}
 }
 
 // readyDevice returns the connected tablet, or writes an error and returns
-// false. When write is true it also refuses unsupported models.
+// false. Every tablet may be changed: what's allowed on it is decided by
+// validate and the device file's features. write is kept to mark the
+// handlers that change the tablet.
 func (s *Server) readyDevice(w http.ResponseWriter, write bool) (DeviceEntry, bool) {
+	_ = write
 	dev, state, err := s.pickDevice()
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "Couldn't reach adb: "+err.Error())
@@ -264,32 +280,30 @@ func (s *Server) readyDevice(w http.ResponseWriter, write bool) (DeviceEntry, bo
 		writeErr(w, http.StatusConflict, "The tablet isn't connected. Plug it in or connect it over Wi-Fi, then try again.")
 		return dev, false
 	}
-	if write {
-		if model := s.prop(dev.Serial, "ro.product.model"); catalogFor(s.cats, model) == nil {
-			writeErr(w, http.StatusConflict, fmt.Sprintf("This tool only changes the %s. This device is %q.", supportedNames(s.cats), model))
-			return dev, false
-		}
-	}
 	return dev, true
 }
 
-// catalogOf returns the app list for the connected tablet. An unsupported
-// device gets the default list, which the page shows read-only.
-func (s *Server) catalogOf(serial string) *Catalog {
-	if c := catalogFor(s.cats, s.prop(serial, "ro.product.model")); c != nil {
-		return c
+// catalogOrErr is catalogOf that writes the error. Caller holds s.mu.
+func (s *Server) catalogOrErr(w http.ResponseWriter, serial string) (*Catalog, tabletInfo, bool) {
+	c, t, err := s.catalogOf(serial)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return nil, t, false
 	}
-	return s.cats[0]
+	return c, t, true
 }
 
-// onyxOnly refuses features that only work on Onyx firmware, like the
-// sleep picture and the Google Play switch. Caller holds s.mu.
-func (s *Server) onyxOnly(w http.ResponseWriter, serial string) bool {
-	if c := s.catalogOf(serial); !c.OnyxExtras {
-		writeErr(w, http.StatusConflict, fmt.Sprintf("This only works on Onyx firmware, so it's turned off for the %s.", c.Name))
-		return false
+// needFeature refuses a feature the tablet's device file doesn't list.
+func needFeature(w http.ResponseWriter, c *Catalog, has bool) bool {
+	if has {
+		return true
 	}
-	return true
+	if c.Unknown {
+		writeErr(w, http.StatusConflict, "This only works on reviewed tablets, and this one isn't reviewed yet.")
+	} else {
+		writeErr(w, http.StatusConflict, fmt.Sprintf("This doesn't work on the %s's firmware, so it's turned off.", c.Name))
+	}
+	return false
 }
 
 // ---------------------------------------------------------------------------
@@ -302,10 +316,11 @@ type appView struct {
 }
 
 type appsResp struct {
-	Remove    []appView `json:"remove"`
-	Disable   []appView `json:"disable"`
-	Protected []appView `json:"protected"`
-	Google    []appView `json:"google"`
+	Remove     []appView `json:"remove"`
+	Disable    []appView `json:"disable"`
+	Protected  []appView `json:"protected"`
+	Google     []appView `json:"google"`
+	Unreviewed []appView `json:"unreviewed"`
 	// A Google account is signed in. Only a yes or no leaves the tablet,
 	// never the account name.
 	GoogleAccount bool `json:"googleAccount"`
@@ -326,19 +341,27 @@ func (s *Server) handleApps(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cat := s.catalogOf(dev.Serial)
-	states, err := readStates(s.be, dev.Serial, cat)
+	cat, t, ok := s.catalogOrErr(w, dev.Serial)
+	if !ok {
+		return
+	}
+	unrev := unreviewed(cat, t)
+	states, err := readStates(s.be, dev.Serial, cat, unrev...)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, appsResp{
-		Remove:        views(cat.Remove, states),
-		Disable:       views(cat.Disable, states),
-		Protected:     views(cat.Protected, states),
-		Google:        views(cat.Google, states),
-		GoogleAccount: s.googleAccount(dev.Serial),
-	})
+	resp := appsResp{
+		Remove:     views(cat.Remove, states),
+		Disable:    views(cat.Disable, states),
+		Protected:  views(cat.Protected, states),
+		Google:     views(cat.Google, states),
+		Unreviewed: views(unrev, states),
+	}
+	if cat.Features.DeGoogle {
+		resp.GoogleAccount = s.googleAccount(dev.Serial)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 type applyResp struct {
@@ -347,8 +370,14 @@ type applyResp struct {
 }
 
 // run validates, backs up, then applies changes one by one. Caller holds s.mu.
-func (s *Server) run(w http.ResponseWriter, dev DeviceEntry, changes []Change) {
-	if err := validate(s.catalogOf(dev.Serial), changes); err != nil {
+func (s *Server) run(w http.ResponseWriter, dev DeviceEntry, changes []Change, r rules) {
+	cat, t, ok := s.catalogOrErr(w, dev.Serial)
+	if !ok {
+		return
+	}
+	r.SDK = t.SDK
+	r.Unreviewed = idSet(unreviewed(cat, t))
+	if err := validate(cat, changes, r); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -358,8 +387,12 @@ func (s *Server) run(w http.ResponseWriter, dev DeviceEntry, changes []Change) {
 // execute backs up the app list, then applies changes that were already
 // checked. Caller holds s.mu.
 func (s *Server) execute(w http.ResponseWriter, dev DeviceEntry, changes []Change) {
-	cat := s.catalogOf(dev.Serial)
-	states, err := readStates(s.be, dev.Serial, cat)
+	cat, t, ok := s.catalogOrErr(w, dev.Serial)
+	if !ok {
+		return
+	}
+	unrev := unreviewed(cat, t)
+	states, err := readStates(s.be, dev.Serial, cat, unrev...)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -369,8 +402,8 @@ func (s *Server) execute(w http.ResponseWriter, dev DeviceEntry, changes []Chang
 		path, err := saveBackup(Backup{
 			Time:     time.Now(),
 			Serial:   dev.Serial,
-			Model:    s.prop(dev.Serial, "ro.product.model"),
-			Firmware: s.prop(dev.Serial, "ro.build.display.id"),
+			Model:    t.Model,
+			Firmware: t.Firmware,
 			States:   states,
 		})
 		if err != nil {
@@ -379,16 +412,33 @@ func (s *Server) execute(w http.ResponseWriter, dev DeviceEntry, changes []Chang
 		}
 		backup = path
 	}
+	isUnrev := idSet(unrev)
 	results := make([]Result, 0, len(changes))
+	var removed, back []string
 	for _, ch := range changes {
-		results = append(results, applyChange(s.be, cat, dev.Serial, ch))
+		res := applyChange(s.be, cat, dev.Serial, t.SDK, ch)
+		results = append(results, res)
+		if res.OK && isUnrev[ch.ID] {
+			switch ch.Action {
+			case actRemove:
+				removed = append(removed, ch.ID)
+				s.log.add("Removed %s, which isn't reviewed for this tablet", ch.ID)
+			case actRestore:
+				back = append(back, ch.ID)
+			}
+		}
 	}
+	s.unrev.add(dev.Serial, removed, s.demo)
+	s.unrev.drop(dev.Serial, back, s.demo)
+	s.forgetTablet(dev.Serial)
 	writeJSON(w, http.StatusOK, applyResp{Results: results, Backup: backup})
 }
 
 func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Changes []Change `json:"changes"`
+		Changes      []Change `json:"changes"`
+		Acknowledged bool     `json:"acknowledgedUnreviewed"`
+		Confirm      string   `json:"confirm"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
@@ -400,9 +450,11 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.run(w, dev, body.Changes)
+	s.run(w, dev, body.Changes, rules{Acknowledged: body.Acknowledged, Confirm: body.Confirm})
 }
 
+// handleRestoreAll brings back everything this tool removed or turned off:
+// the listed apps, and unreviewed apps it removed on this tablet.
 func (s *Server) handleRestoreAll(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -410,8 +462,12 @@ func (s *Server) handleRestoreAll(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cat := s.catalogOf(dev.Serial)
-	states, err := readStates(s.be, dev.Serial, cat)
+	cat, t, ok := s.catalogOrErr(w, dev.Serial)
+	if !ok {
+		return
+	}
+	unrev := unreviewed(cat, t)
+	states, err := readStates(s.be, dev.Serial, cat, unrev...)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -429,11 +485,17 @@ func (s *Server) handleRestoreAll(w http.ResponseWriter, r *http.Request) {
 			changes = append(changes, Change{ID: a.ID, Action: actEnable})
 		}
 	}
+	mine := s.unrev.load(dev.Serial, s.demo)
+	for _, a := range unrev {
+		if mine[a.ID] && states[a.ID] == stateRemoved {
+			changes = append(changes, Change{ID: a.ID, Action: actRestore})
+		}
+	}
 	if len(changes) == 0 {
 		writeJSON(w, http.StatusOK, applyResp{Results: []Result{}})
 		return
 	}
-	s.run(w, dev, changes)
+	s.run(w, dev, changes, rules{})
 }
 
 // handleEnablePlay turns on Google Play Store, Play services and Google
@@ -442,10 +504,14 @@ func (s *Server) handleEnablePlay(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dev, ok := s.readyDevice(w, true)
-	if !ok || !s.onyxOnly(w, dev.Serial) {
+	if !ok {
 		return
 	}
-	states, err := readStates(s.be, dev.Serial, s.catalogOf(dev.Serial))
+	cat, _, ok := s.catalogOrErr(w, dev.Serial)
+	if !ok || !needFeature(w, cat, cat.Features.PlayStore) {
+		return
+	}
+	states, err := readStates(s.be, dev.Serial, cat)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -456,7 +522,7 @@ func (s *Server) handleEnablePlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.add("Turning on Google Play")
-	s.run(w, dev, changes)
+	s.run(w, dev, changes, rules{})
 }
 
 func (s *Server) handleReboot(w http.ResponseWriter, r *http.Request) {
@@ -546,12 +612,24 @@ func (s *Server) handlePicture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dev, ok := s.readyDevice(w, true)
+	if !ok {
+		return
+	}
+	cat, _, ok := s.catalogOrErr(w, dev.Serial)
+	if !ok || !needFeature(w, cat, cat.Features.SleepPicture != nil) {
+		return
+	}
+	size := cat.Features.SleepPicture
+
 	base := safeName(strings.TrimSuffix(hdr.Filename, filepath.Ext(hdr.Filename)))
 	var data []byte
 	var name string
 	if r.FormValue("fit") == "1" {
 		var buf bytes.Buffer
-		if err := png.Encode(&buf, fitToScreen(img, screenW, screenH)); err != nil {
+		if err := png.Encode(&buf, fitToScreen(img, size.Width, size.Height)); err != nil {
 			writeErr(w, http.StatusInternalServerError, "Couldn't convert the picture.")
 			return
 		}
@@ -582,12 +660,6 @@ func (s *Server) handlePicture(w http.ResponseWriter, r *http.Request) {
 	}
 	tmp.Close()
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	dev, ok := s.readyDevice(w, true)
-	if !ok || !s.onyxOnly(w, dev.Serial) {
-		return
-	}
 	remote := "/sdcard/Pictures/" + name
 	if err := s.be.Push(dev.Serial, tmp.Name(), remote); err != nil {
 		writeErr(w, http.StatusBadGateway, "Couldn't copy the picture to the tablet: "+err.Error())
