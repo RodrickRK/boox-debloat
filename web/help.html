@@ -43,7 +43,7 @@
     <h3 id="wifi">Use Wi-Fi instead of the cable</h3>
     <p>The tablet and your computer must be on the same Wi-Fi network.</p>
     <ul>
-      <li><strong>Start with USB</strong> (works on any firmware). Connect with the cable, press <strong>Switch to Wi-Fi</strong> in the left panel, then unplug. This lasts until the tablet restarts.</li>
+      <li><strong>Start with USB</strong> (works on any firmware). Connect with the cable, press <strong>Switch to Wi-Fi</strong> in the <strong>Tablet</strong> tab, then unplug. This lasts until the tablet restarts.</li>
       <li><strong>No cable: wireless debugging</strong> (Android 11 and newer, only if your firmware shows Developer options). Turn on <strong>Wireless debugging</strong>, tap <strong>Pair device with pairing code</strong>, and type the address and code under <strong>Or connect over Wi-Fi</strong>. If the tablet doesn't connect by itself, type the <strong>IP address &amp; Port</strong> from the Wireless debugging screen and press <strong>Connect</strong>.</li>
     </ul>
     <p><strong>How to turn on wireless debugging:</strong></p>
@@ -74,16 +74,19 @@
   <section id="use">
     <h2>Use the app</h2>
     <ol class="steps">
-      <li><strong>Choose apps.</strong> Switch off the apps you want removed, or use <strong>Remove all</strong>. Apps under <strong>Always kept</strong> can't be removed.</li>
-      <li><strong>Review changes</strong>, check the list, then <strong>Apply to tablet</strong>. Your app list is saved as a backup first.</li>
-      <li><strong>Restart the tablet</strong> when it asks, or any time with <strong>Restart tablet</strong>.</li>
+      <li><strong>Debloat</strong> opens with a summary of what can go. Press <strong>Review and remove</strong> to remove all of it, or <strong>Choose apps</strong> to tick <strong>Remove</strong> or <strong>Turn off</strong> on the ones you want. Apps under <strong>Always kept</strong> can't be removed.</li>
+      <li>Check the list in the review, then <strong>Apply to tablet</strong>. Your app list is saved as a backup first.</li>
+      <li><strong>Restart the tablet</strong> when it asks, or any time with <strong>Restart tablet</strong> in the <strong>Tablet</strong> tab.</li>
     </ol>
-    <p>To bring an app back, switch it on again and apply, or use <strong>Restore all apps</strong>.</p>
+    <p>To bring an app back, press <strong>Bring back</strong> beside it and apply, or use <strong>Restore all apps</strong>.</p>
+    <h3 id="other">Other tablets</h3>
+    <p>The C69 M Star and the Boyue X6 have reviewed lists. On any other Android tablet the app offers only the standard Android extras that are safe everywhere. Its other firmware apps are under <strong>Unreviewed apps</strong>: you can remove one only after ticking <strong>I understand this may break features on my tablet</strong>, and on Android 5 to 7 also typing <strong>REMOVE</strong>. Settings, the home screen, the keyboard and the tablet's data stores are never offered. Android 4.4 can't remove apps without root.</p>
+    <p>To help add your tablet, open the <strong>Tablet</strong> tab and choose <strong>Help add this tablet</strong>. It collects the details a reviewed list needs, without your serial number, MAC address or accounts. Copy them, or open a GitHub issue and paste them in.</p>
   </section>
 
   <section id="apps">
     <h2>Install apps</h2>
-    <p>Choose <strong>Apps</strong> in the left panel.</p>
+    <p>Choose the <strong>Apps</strong> tab.</p>
     <ol class="steps">
       <li>Under <strong>Recommended for e-ink</strong>, open an app's official page: F-Droid or the developer's GitHub releases.</li>
       <li>Download the <code>.apk</code> file. When a page offers several, pick the one for your tablet's processor (shown on the Apps page) or the universal one.</li>
@@ -95,20 +98,22 @@
 
   <section id="files">
     <h2>Files</h2>
-    <p>Choose <strong>Files</strong> in the left panel to browse the tablet's storage.</p>
+    <p>Choose the <strong>Files</strong> tab to browse the tablet's storage. With an SD card in, switch between <strong>Tablet storage</strong> and <strong>SD card</strong> at the top.</p>
     <ul class="steps">
       <li>Open a folder by its name. The path at the top takes you back.</li>
-      <li><strong>Upload files</strong>, or drop files on the list, to copy them into the folder you're in. Books go in <strong>Books</strong>.</li>
-      <li><strong>Download</strong> copies a file to your computer's downloads.</li>
-      <li><strong>Delete</strong> removes a file, or a folder once it's empty. It asks first, and it can't be undone.</li>
+      <li><strong>Upload files</strong> or <strong>Upload folder</strong>, or drop them on the list, to copy them into the folder you're in. Books go in <strong>Books</strong>.</li>
+      <li>Tick items, or <strong>Select all</strong>, to download or delete several at once.</li>
+      <li><strong>Download</strong> copies to your computer's downloads: one file as itself, folders and several items as one zip.</li>
+      <li><strong>Delete</strong> removes files, and folders with everything in them. It shows how many files that is first, and it can't be undone.</li>
+      <li><strong>New folder</strong> and <strong>Rename</strong> never replace something with the same name.</li>
     </ul>
-    <p>Only the tablet's shared storage is shown. The Android folder can be browsed but not changed, because apps keep their data there.</p>
+    <p>The Android folder can be browsed but not changed or selected, because apps keep their data there. If a tablet only lets the app read its SD card, the card can be downloaded from but not changed.</p>
   </section>
 
   <section id="sleep">
     <h2>Sleep picture</h2>
     <ol class="steps">
-      <li>Drop a picture onto the drawing of the tablet, or use <strong>Choose picture</strong>.</li>
+      <li>In the <strong>Tablet</strong> tab, drop a picture onto the drawing of the tablet, or use <strong>Choose picture</strong>.</li>
       <li>Keep <strong>Fit to screen</strong> on. The picture is resized to 758 × 1024, the tablet's screen size.</li>
       <li>Choose <strong>Send to tablet</strong>.</li>
       <li>On the tablet, open <strong>Storage</strong>, then <strong>Pictures</strong>, long-press the picture and set it as the screensaver.</li>
@@ -118,7 +123,7 @@
 
   <section id="play">
     <h2>Google Play</h2>
-    <p>If the left panel says <strong>Google Play: Play Store missing</strong>, your firmware came without the Play Store. Download Google's Play Store APK (the <strong>nodpi</strong> version), for example from <a href="https://www.apkmirror.com/apk/google-inc/google-play-store/" target="_blank" rel="noopener noreferrer">APKMirror</a>, and choose it with <strong>Install Play Store</strong>. The app only installs it if it's signed by Google's Play Store key, or by the same key as the Google apps on your tablet. Choose a plain <code>.apk</code>, not an XAPK bundle.</p>
+    <p>If the <strong>Tablet</strong> tab says <strong>Google Play: Play Store missing</strong>, your firmware came without the Play Store. Download Google's Play Store APK (the <strong>nodpi</strong> version), for example from <a href="https://www.apkmirror.com/apk/google-inc/google-play-store/" target="_blank" rel="noopener noreferrer">APKMirror</a>, and choose it with <strong>Install Play Store</strong>. The app only installs it if it's signed by Google's Play Store key, or by the same key as the Google apps on your tablet. Choose a plain <code>.apk</code>, not an XAPK bundle.</p>
     <p>If it says <strong>Google Play: off</strong>, press <strong>Turn on Google Play</strong>, then restart the tablet. It only turns on the parts that are off.</p>
     <p>The Star Education firmware isn't certified by Google, so Play Store may say <strong>This device isn't Play Protect certified</strong>. Debloating doesn't cause it: only <a href="#degoogle">De-Google</a> removes Google Play, Play services or Google Services Framework, and only when you ask.</p>
     <ol class="steps">
@@ -150,7 +155,7 @@
 
     <details>
       <summary>Is removing apps safe? Can I undo it?</summary>
-      <p>Yes. Apps are removed only for your user with <code>pm uninstall --user 0</code>. Nothing is deleted from the tablet, and every app comes back with its switch or with <strong>Restore all apps</strong>. A factory reset also brings them all back.</p>
+      <p>Yes. Apps are removed only for your user with <code>pm uninstall --user 0</code>. Nothing is deleted from the tablet, and every app comes back with <strong>Bring back</strong> or with <strong>Restore all apps</strong>. A factory reset also brings them all back.</p>
     </details>
 
     <details>
@@ -223,8 +228,8 @@
   <section id="report">
     <h2>Report a problem</h2>
     <ol class="steps">
-      <li>To watch what the app does as it happens, choose <strong>Show activity</strong> in the left panel.</li>
-      <li>In the app, choose <strong>Copy logs</strong> in the left panel. It copies what the app did and what the tablet answered.</li>
+      <li>To watch what the app does as it happens, choose <strong>Activity</strong> in the top bar.</li>
+      <li>In the app, choose <strong>Copy logs</strong> in the top bar. It copies what the app did and what the tablet answered.</li>
       <li>Open <a href="https://github.com/RodrickRK/boox-debloat/issues/new" target="_blank" rel="noopener noreferrer">a new issue on GitHub</a>, say what you tried, and paste the logs.</li>
     </ol>
     <p>The logs stay on your computer until you paste them. They show only the last four characters of the tablet's serial number and hide your user folder.</p>

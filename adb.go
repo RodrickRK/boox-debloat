@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -192,15 +193,65 @@ func (a *adbBackend) RestartServer() error {
 // Demo backend
 // ---------------------------------------------------------------------------
 
+// demoTablet is one pretend tablet for demo mode.
+type demoTablet struct {
+	Key      string // what -demo-tablet takes
+	Serial   string
+	Model    string
+	Brand    string
+	Firmware string
+	Release  string
+	SDK      int
+	Phone    bool
+	Launcher string
+	Extra    []string // more firmware apps, shown as unreviewed
+}
+
+var demoTablets = []demoTablet{
+	{Key: "c69", Serial: "DEMO-C69", Model: "C69_M_STAR", Brand: "Onyx", Firmware: "2023-07-20_17-44_3.2.2-bridge_1d80e860a", Release: "11", SDK: 30,
+		Launcher: "com.onyx", Extra: []string{"com.android.calculator2", "com.android.deskclock", "com.android.soundrecorder", "com.android.bluetooth"}},
+	{Key: "x6", Serial: "DEMO-X6", Model: "X6", Brand: "Boyue", Firmware: "Read-V3.1.0", Release: "8.1.0", SDK: 27,
+		Launcher: "com.boyue.app.byreader", Extra: []string{"com.android.calculator2", "com.android.deskclock", "com.android.bluetooth"}},
+	{Key: "unknown", Serial: "DEMO-INKPAD", Model: "Inkpad Lite", Brand: "Generic", Firmware: "1.4.2", Release: "11", SDK: 30,
+		Launcher: "com.example.ereader.home", Extra: []string{"com.example.ereader.home", "com.example.ereader.store", "com.example.ereader.cloud", "com.android.calculator2", "com.android.deskclock", "com.android.bluetooth", "com.android.providers.media"}},
+	{Key: "android6", Serial: "DEMO-OLD6", Model: "Reader 6 Pro", Brand: "Generic", Firmware: "6.0-20170311", Release: "6.0.1", SDK: 23,
+		Launcher: "com.example.oldreader.home", Extra: []string{"com.example.oldreader.home", "com.example.oldreader.shop", "com.android.calculator2", "com.android.providers.media"}},
+}
+
+// demoTabletFor returns the pretend tablet for a -demo-tablet value.
+func demoTabletFor(key string) (demoTablet, bool) {
+	for _, t := range demoTablets {
+		if t.Key == key {
+			return t, true
+		}
+	}
+	return demoTablet{}, false
+}
+
 type demoBackend struct {
+	tab   demoTablet
+	mu    sync.Mutex          // downloads copy without the server lock
 	state map[string]string   // package -> enabled | disabled | removed
 	added map[string]bool     // installed after the firmware: removing deletes the APK
 	user  map[string]string   // apps you installed: package -> version
 	files map[string][]string // folder -> "d name" or "f name size"
 }
 
+// newDemoBackend is the default pretend tablet: the C69 with its own lists.
 func newDemoBackend(c *Catalog) *demoBackend {
+	return newDemoTablet(demoTablets[0], c)
+}
+
+// newDemoTablet makes a pretend tablet. c is its device file, or nil for a
+// tablet without one, which then gets the generic extras.
+func newDemoTablet(t demoTablet, c *Catalog) *demoBackend {
+	if c == nil {
+		c = &Catalog{Remove: genericRemove}
+		c.Remove = append(append([]App(nil), genericRemove...), genericNoPhone...)
+		c.Protected = []App{{ID: "com.android.webview"}, {ID: "com.android.documentsui"}, {ID: "com.android.inputmethod.latin"}}
+	}
 	d := &demoBackend{
+		tab:   t,
 		state: map[string]string{},
 		added: map[string]bool{playStorePkg: true},
 		user: map[string]string{
@@ -218,6 +269,11 @@ func newDemoBackend(c *Catalog) *demoBackend {
 			"/sdcard/Alarms":       {},
 			"/sdcard/Android":      {"d data", "d media", "d obb"},
 			"/sdcard/Empty folder": {},
+			// An SD card.
+			"/storage/4A0A-0BED":                {"d Books", "d Music", "f readme.txt 120"},
+			"/storage/4A0A-0BED/Books":          {"f War and Peace.epub 1803200", "f Moby Dick.epub 902311", "d Classics"},
+			"/storage/4A0A-0BED/Books/Classics": {"f Emma.epub 640220", "f Ulysses.epub 1210554"},
+			"/storage/4A0A-0BED/Music":          {},
 		},
 	}
 	for i, a := range c.Remove {
@@ -233,6 +289,18 @@ func newDemoBackend(c *Catalog) *demoBackend {
 	for _, a := range c.Protected {
 		d.state[a.ID] = "enabled"
 	}
+	for _, p := range append([]string{"android", "com.android.settings", "com.android.systemui", t.Launcher}, t.Extra...) {
+		d.state[p] = "enabled"
+	}
+	if c.Features.SleepCheck {
+		d.c69Extras(c)
+	}
+	return d
+}
+
+// c69Extras sets up the C69's own story: ksync removed by an older guide,
+// no Play Store, and Google extras for De-Google to show.
+func (d *demoBackend) c69Extras(c *Catalog) {
 	// Show the most common problem: ksync removed by an older guide.
 	d.state["com.onyx.android.ksync"] = "removed"
 	// Like the real Star Education firmware: no Play Store at all, and
@@ -249,34 +317,71 @@ func newDemoBackend(c *Catalog) *demoBackend {
 			d.added[a.ID] = true
 		}
 	}
-	for _, p := range []string{"android", "com.android.settings", "com.android.systemui", "org.koreader.launcher"} {
-		d.state[p] = "enabled"
+}
+
+func (d *demoBackend) props() map[string]string {
+	return map[string]string{
+		"ro.product.model":         d.tab.Model,
+		"ro.product.brand":         d.tab.Brand,
+		"ro.product.manufacturer":  d.tab.Brand,
+		"ro.build.display.id":      d.tab.Firmware,
+		"ro.build.version.release": d.tab.Release,
+		"ro.build.version.sdk":     strconv.Itoa(d.tab.SDK),
+		"ro.product.cpu.abi":       "arm64-v8a",
 	}
-	return d
 }
 
 func (d *demoBackend) Available() bool { return true }
 
 func (d *demoBackend) Devices() ([]DeviceEntry, error) {
-	return []DeviceEntry{{Serial: "DEMO-C69", State: "device"}}, nil
+	return []DeviceEntry{{Serial: d.tab.Serial, State: "device"}}, nil
 }
 
 func (d *demoBackend) Shell(serial string, args ...string) (string, error) {
 	time.Sleep(120 * time.Millisecond)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	cmd := strings.Join(args, " ")
 	last := ""
 	if len(args) > 0 {
 		last = args[len(args)-1]
 	}
 	switch {
-	case cmd == "getprop ro.product.model":
-		return "C69_M_STAR\n", nil
-	case cmd == "getprop ro.build.display.id":
-		return "2023-07-20_17-44_3.2.2-bridge_1d80e860a\n", nil
-	case cmd == "getprop ro.product.cpu.abi":
-		return "arm64-v8a\n", nil
-	case cmd == "getprop ro.build.version.release":
-		return "11\n", nil
+	case cmd == "getprop":
+		var b strings.Builder
+		for k, v := range d.props() {
+			fmt.Fprintf(&b, "[%s]: [%s]\n", k, v)
+		}
+		return b.String(), nil
+	case strings.HasPrefix(cmd, "getprop "):
+		return d.props()[last] + "\n", nil
+	case cmd == "wm size":
+		return "Physical size: 758x1024\n", nil
+	case cmd == "wm density":
+		return "Physical density: 212\n", nil
+	case cmd == "pm list features":
+		out := "feature:android.hardware.touchscreen\nfeature:android.hardware.wifi\n"
+		if d.tab.Phone {
+			out += "feature:android.hardware.telephony\n"
+		}
+		return out, nil
+	case strings.HasPrefix(cmd, "cmd package resolve-activity"):
+		return "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n" + d.tab.Launcher + "/.Home\n", nil
+	case cmd == "settings get secure default_input_method":
+		return "com.android.inputmethod.latin/.LatinIME\n", nil
+	case cmd == "pm list packages -s -u":
+		var b strings.Builder
+		for p := range d.state {
+			if !d.added[p] {
+				b.WriteString("package:" + p + "\n")
+			}
+		}
+		return b.String(), nil
+	case strings.HasPrefix(cmd, "pm install-existing "):
+		if !d.added[last] {
+			d.state[last] = "enabled"
+		}
+		return "Package " + last + " installed for user: 0\n", nil
 	case cmd == userAppsCmd:
 		var b strings.Builder
 		for p, v := range d.user {
@@ -321,8 +426,16 @@ func (d *demoBackend) Shell(serial string, args ...string) (string, error) {
 		return "Success\n", nil
 	case strings.HasPrefix(cmd, "ls -la "):
 		return d.ls(unquote(strings.TrimPrefix(cmd, "ls -la ")))
+	case cmd == "ls /storage":
+		return "4A0A-0BED\nemulated\nself\n", nil
+	case strings.HasPrefix(cmd, "touch "):
+		return "writable\n", nil
 	case strings.HasPrefix(cmd, "if [ -d "):
-		return d.remove(cmd)
+		return d.stats(cmd), nil
+	case strings.HasPrefix(cmd, "if rm -rf -- "):
+		return d.removeAll(cmd), nil
+	case strings.HasPrefix(cmd, "if [ -e ") || strings.HasPrefix(cmd, "mv -- "):
+		return d.makeOrRename(cmd), nil
 	case strings.HasPrefix(cmd, "pm list packages"):
 		var b strings.Builder
 		for p, s := range d.state {
@@ -366,6 +479,8 @@ func (d *demoBackend) Shell(serial string, args ...string) (string, error) {
 
 func (d *demoBackend) Push(serial, local, remote string) error {
 	time.Sleep(400 * time.Millisecond)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	dir, name := path.Split(remote)
 	dir = strings.TrimSuffix(dir, "/")
 	if _, ok := d.files[dir]; ok {
@@ -379,12 +494,30 @@ func (d *demoBackend) Push(serial, local, remote string) error {
 }
 
 func (d *demoBackend) Pull(serial, remote, local string) error {
-	time.Sleep(200 * time.Millisecond)
-	return os.WriteFile(local, []byte("Demo file: "+remote+"\n"), 0o644)
+	d.mu.Lock()
+	kids, isDir := d.files[remote]
+	kids = append([]string(nil), kids...)
+	d.mu.Unlock()
+	if !isDir {
+		time.Sleep(300 * time.Millisecond) // slow enough to see progress
+		return os.WriteFile(local, []byte("Demo file: "+remote+"\n"), 0o644)
+	}
+	if err := os.MkdirAll(local, 0o755); err != nil {
+		return err
+	}
+	for _, e := range kids {
+		name := entryName(e)
+		if err := d.Pull(serial, remote+"/"+name, filepath.Join(local, name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *demoBackend) Install(serial, apk string) (string, error) {
 	time.Sleep(600 * time.Millisecond)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if pkg, err := apkPackageName(apk); err == nil && pkg == playStorePkg {
 		d.state[pkg] = "enabled"
 		return "Performing Streamed Install\nSuccess\n", nil
@@ -399,14 +532,9 @@ func unquote(s string) string {
 }
 
 func (d *demoBackend) dropFile(dir, name string) []string {
-	var keep []string
+	keep := []string{}
 	for _, e := range d.files[dir] {
-		f := strings.Fields(e)
-		n := strings.Join(f[1:], " ")
-		if f[0] == "f" {
-			n = strings.Join(f[1:len(f)-1], " ")
-		}
-		if n != name {
+		if entryName(e) != name {
 			keep = append(keep, e)
 		}
 	}
@@ -432,21 +560,153 @@ func (d *demoBackend) ls(dir string) (string, error) {
 	return b.String(), nil
 }
 
-// remove handles the delete command: rmdir for empty folders, rm for files.
-func (d *demoBackend) remove(cmd string) (string, error) {
-	start := strings.Index(cmd, "'")
-	end := strings.Index(cmd[start+1:], " ]")
-	p := unquote(cmd[start : start+1+end])
-	dir, name := path.Split(p)
-	dir = strings.TrimSuffix(dir, "/")
-	if kids, isDir := d.files[p]; isDir {
-		if len(kids) > 0 {
-			return "rmdir: '" + p + "': Directory not empty\n", errors.New("exit status 1")
+// quotedArgs returns the quoted values in a command built with quote().
+func quotedArgs(cmd string) []string {
+	var out []string
+	for i := 0; i < len(cmd); i++ {
+		if cmd[i] != '\'' {
+			continue
 		}
-		delete(d.files, p)
+		var b strings.Builder
+		for {
+			end := strings.IndexByte(cmd[i+1:], '\'')
+			if end < 0 {
+				return out
+			}
+			b.WriteString(cmd[i+1 : i+1+end])
+			i += end + 1
+			if strings.HasPrefix(cmd[i:], `'\''`) {
+				b.WriteByte('\'')
+				i += 3
+				continue
+			}
+			break
+		}
+		out = append(out, b.String())
 	}
-	d.files[dir] = d.dropFile(dir, name)
-	return "deleted\n", nil
+	return out
+}
+
+// entryName is the name in a "d name" or "f name size" entry.
+func entryName(e string) string {
+	f := strings.Fields(e)
+	if f[0] == "f" {
+		return strings.Join(f[1:len(f)-1], " ")
+	}
+	return strings.Join(f[1:], " ")
+}
+
+func (d *demoBackend) exists(p string) bool {
+	if _, ok := d.files[p]; ok {
+		return true
+	}
+	dir, name := path.Split(p)
+	for _, e := range d.files[strings.TrimSuffix(dir, "/")] {
+		if entryName(e) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// tree counts the files under p and their size in KB.
+func (d *demoBackend) tree(p string) (int, int64) {
+	kids, isDir := d.files[p]
+	if !isDir {
+		dir, name := path.Split(p)
+		for _, e := range d.files[strings.TrimSuffix(dir, "/")] {
+			if f := strings.Fields(e); f[0] == "f" && entryName(e) == name {
+				size, _ := strconv.ParseInt(f[len(f)-1], 10, 64)
+				return 1, (size + 1023) / 1024
+			}
+		}
+		return 0, 0
+	}
+	files, kb := 0, int64(4)
+	for _, e := range kids {
+		n, k := d.tree(p + "/" + entryName(e))
+		files += n
+		kb += k
+	}
+	return files, kb
+}
+
+// stats answers the type, file count and size command for each path.
+func (d *demoBackend) stats(cmd string) string {
+	var b strings.Builder
+	for _, part := range strings.Split(cmd, "if [ -d ")[1:] {
+		p := quotedArgs(part)[0]
+		t := "F"
+		if _, ok := d.files[p]; ok {
+			t = "D"
+		}
+		n, kb := d.tree(p)
+		fmt.Fprintf(&b, "@ %s %d %d\n", t, n, kb)
+	}
+	return b.String()
+}
+
+// removeAll answers the delete command: each path goes with everything in it.
+func (d *demoBackend) removeAll(cmd string) string {
+	var b strings.Builder
+	for i, part := range strings.Split(cmd, "if rm -rf -- ")[1:] {
+		p := quotedArgs(part)[0]
+		for k := range d.files {
+			if k == p || strings.HasPrefix(k, p+"/") {
+				delete(d.files, k)
+			}
+		}
+		dir, name := path.Split(p)
+		dir = strings.TrimSuffix(dir, "/")
+		d.files[dir] = d.dropFile(dir, name)
+		fmt.Fprintf(&b, "@ok %d\n", i)
+	}
+	return b.String()
+}
+
+// makeOrRename answers the new folder and rename commands.
+func (d *demoBackend) makeOrRename(cmd string) string {
+	args := quotedArgs(cmd)
+	if strings.Contains(cmd, "mkdir") {
+		p := args[0]
+		if d.exists(p) {
+			return "exists\n"
+		}
+		dir, name := path.Split(p)
+		dir = strings.TrimSuffix(dir, "/")
+		d.files[dir] = append(d.files[dir], "d "+name)
+		d.files[p] = []string{}
+		return "made\n"
+	}
+	var from, to string
+	if strings.HasPrefix(cmd, "mv -- ") { // letter case only: via a temporary name
+		from, to = args[0], args[len(args)-1]
+	} else {
+		from, to = args[1], args[2]
+		if d.exists(to) {
+			return "exists\n"
+		}
+	}
+	dir, oldName := path.Split(from)
+	dir = strings.TrimSuffix(dir, "/")
+	newName := path.Base(to)
+	for i, e := range d.files[dir] {
+		if entryName(e) == oldName {
+			f := strings.Fields(e)
+			if f[0] == "f" {
+				d.files[dir][i] = "f " + newName + " " + f[len(f)-1]
+			} else {
+				d.files[dir][i] = "d " + newName
+			}
+		}
+	}
+	for k, v := range d.files {
+		if k == from || strings.HasPrefix(k, from+"/") {
+			delete(d.files, k)
+			d.files[to+strings.TrimPrefix(k, from)] = v
+		}
+	}
+	return "renamed\n"
 }
 
 func (d *demoBackend) Reboot(serial string) error { return nil }

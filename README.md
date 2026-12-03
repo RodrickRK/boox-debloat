@@ -2,30 +2,55 @@
 
 # Boox Debloat
 
-A small app for the **Onyx Boox C69 M Star** (Star Education edition). It removes the extra system apps, lets you bring any of them back with one switch, and keeps the sleep screen working.
+A small app for Android e-readers. It removes the extra system apps, lets you bring any of them back with one tap, and keeps the sleep screen working.
 
-It also installs apps from APK files, suggests e-ink friendly apps, and lets you browse, copy and delete files on the tablet.
+It was made for the **Onyx Boox C69 M Star** (Star Education edition) and has a reviewed list for the **Boyue X6** too. On any other Android tablet it offers only the standard Android extras that are safe everywhere (see [Other tablets](#other-tablets)).
+
+It also installs apps from APK files, suggests e-ink friendly apps, and lets you browse, copy and delete files on the tablet and its SD card.
 
 It runs on your computer, opens in your browser, and talks to the tablet over USB or Wi-Fi.
 
 ## What it changes
 
-- **Removes 20 apps** the tablet doesn't need: emergency alerts (no SIM), factory test tools, Onyx Mail, print services and Qualcomm mobile-network extras. The full list is in [`apps.json`](apps.json).
+- **Removes 20 apps** the tablet doesn't need: emergency alerts (no SIM), factory test tools, Onyx Mail, print services and Qualcomm mobile-network extras. The full list is in [`devices/c69.json`](devices/c69.json).
 - **Turns off NFC** without removing it.
 - **De-Googles the tablet if you want**, with a 10-second confirm and a way back. See [De-Google](#de-google).
 - **Never touches** the apps the sleep screen, updates and the system rely on. That includes **Onyx sync (ksync)**: older debloat guides removed it, which makes setting a sleep picture hang on "Processing…" or fail.
 
-Apps are removed with `pm uninstall --user 0`, which only hides them from your user. Nothing is deleted from the tablet, and every app can be switched back on.
+Apps are removed with `pm uninstall --user 0`, which only hides them from your user. Nothing is deleted from the tablet, and every app can be brought back.
 
-## Also works on the Boyue X6
+## Other tablets
 
-The **X6** (a 6" Boyue-built e-reader with Android 8.1, also sold in school editions) is supported too. The tool recognises it by its model and uses its own list, [`apps_x6.json`](apps_x6.json), checked on a real X6 with firmware Read-V3.1.0:
+Each reviewed tablet has a file in [`devices/`](devices). The app reads the tablet's model, brand and apps, and picks the matching file.
+
+### Boyue X6
+
+The **X6** (a 6" Boyue-built e-reader with Android 8.1, also sold in school editions) has its own list, [`devices/x6.json`](devices/x6.json), checked on a real X6 with firmware Read-V3.1.0:
 
 - **Removes 13 apps**: factory test tools, the education build's school and survey apps, print services, wallpaper helpers the X6's home screen doesn't use, and other Android extras.
 - **Turns off 4 apps if you want**: Gallery, Music, the old built-in browser and Google Text-to-speech.
 - **Always keeps** Boyue's reader and home screen, its file manager, and the Settings and status bar that hold Boyue's sleep-picture and A2 refresh controls.
 
 The Onyx-only parts (sleep picture, De-Google and the Google Play switch) are turned off on the X6. Wi-Fi connecting needs Android 11, so the X6 connects over USB. To turn on USB debugging on the X6, open **Settings**, tap the round arrow beside the device details to open **About device**, tap **Build number** seven times, then turn on **USB debugging** in **Developer options**.
+
+### Any other Android tablet
+
+Tablets without a file still work, more carefully:
+
+- **Safe on any tablet:** the Android Easter egg, Google's compatibility-test parts and the print services. Emergency alerts, SMS push and call log backup are offered only if the tablet has no phone hardware.
+- **Unreviewed apps:** every other app that came with the firmware is listed under **Unreviewed apps**, folded away. You can remove one only after ticking **I understand this may break features on my tablet** in the review. The tablet's settings, home screen, keyboard and data stores are never listed. **Restore all apps** brings back the unreviewed apps this tool removed.
+- **Apps and Files** work as on the C69.
+- The sleep picture, De-Google and the Google Play switch need a reviewed list, because they work differently on each firmware.
+
+What the Android version allows:
+
+| Android | Remove apps | Install apps, Files |
+|---|---|---|
+| 8 and later | Yes | Yes |
+| 5 to 7 | Yes. Unreviewed apps also need you to type REMOVE, because bringing them back may need a factory reset | Yes |
+| 4.4 | No: Android 4.4 can't remove apps without root | Not tested yet |
+
+**Help add your tablet.** On a tablet without a file, the **Tablet** tab has **Help add this tablet**. It collects the details a reviewed list needs (model, Android version, screen size and the firmware's apps) and a draft file, with no serial number, MAC address or accounts. Copy it, or open a GitHub issue and paste it in. How a draft becomes a reviewed list is in [`devices/README.md`](devices/README.md).
 
 ## What you need
 
@@ -95,7 +120,7 @@ The app can only reach the tablet with USB debugging on.
 
 The tablet and your computer must be on the same Wi-Fi network.
 
-- **Start with USB (works on any firmware).** Connect with the cable as above, press **Switch to Wi-Fi** in the left panel, then unplug. This lasts until the tablet restarts; after a restart, plug in and switch again.
+- **Start with USB (works on any firmware).** Connect with the cable as above, press **Switch to Wi-Fi** in the **Tablet** tab, then unplug. This lasts until the tablet restarts; after a restart, plug in and switch again.
 - **No cable: wireless debugging (Android 11 and newer).** Only works if your firmware shows **Developer options**. Turn on **Wireless debugging** there and tap **Pair device with pairing code**. In the app, type the pairing address and 6-digit code under **Or connect over Wi-Fi** and press **Pair**. The tablet usually connects by itself; if not, type the **IP address & Port** from the Wireless debugging screen and press **Connect**. The app also lists tablets it finds on your network, so you can tap one instead of typing.
 
 
@@ -127,15 +152,17 @@ boox-debloat
 
 Your browser opens the app. If it doesn't, the terminal shows an address like `http://127.0.0.1:…/#…`; copy it into your browser.
 
-When the tablet is ready, the left panel shows its name and a filled dot next to **Connected**. The app finds the tablet by itself; press **Refresh** in the left panel to check straight away.
+When the tablet is ready, the bar at the top shows its name and a filled dot next to **Connected**. The app finds the tablet by itself; press **Refresh** there to check straight away. The tabs under it are **Debloat**, **Apps**, **Files** and **Tablet**.
 
 ## 4. Use it
 
-1. **Choose apps.** Switch off the apps you want removed, or use **Remove all**. Apps under **Always kept** can't be removed.
-2. **Review changes**, check the list, then **Apply to tablet**. A backup of your app list is saved first.
-3. **Restart the tablet** when it asks, or any time with **Restart tablet** in the left panel.
+1. **Debloat** opens with a summary, like "13 apps can be removed". Press **Review and remove** to remove all of them, or **Choose apps** to tick **Remove** or **Turn off** on the ones you want. Apps under **Always kept** can't be removed.
+2. Check the list in the review, then **Apply to tablet**. A backup of your app list is saved first.
+3. **Restart the tablet** when it asks, or any time with **Restart tablet** in the **Tablet** tab.
 
-To bring an app back, switch it on again and apply, or use **Restore all apps**. **Refresh** in the left panel reloads the app list from the tablet.
+To bring an app back, press **Bring back** beside it and apply, or use **Restore all apps**. **Refresh** at the top reloads the app list from the tablet.
+
+If something the sleep screen needs was removed (for example by an older guide), a warning at the top says so, with **Bring it back**.
 
 Backups are saved here:
 
@@ -144,19 +171,19 @@ Backups are saved here:
 
 ### Install apps
 
-1. Choose **Apps** in the left panel.
+1. Choose the **Apps** tab.
 2. Under **Recommended for e-ink**, open an app's official page (F-Droid or GitHub releases) and download its `.apk`.
 3. Drop it onto **Install an app**. It installs, or updates the app if it's already there.
 
-**Your apps** lists the apps you installed, each with **Uninstall**. The recommended list includes KOReader, Librera, Mihon, EinkBro, inkOS, Key Mapper, AnkiDroid, Kiwix, Material Files, LocalSend, Syncthing-Fork, F-Droid, Aurora Store and Obtainium. It links only to official sources, never to APK mirror sites. The one exception is the Play Store, which Google doesn't offer as a download; the app checks Google's signature on it before installing (see [Google Play](#google-play)).
+**Your apps** lists the apps you installed, each with **Uninstall**. The recommended list includes KOReader, Kinda for KOReader (a Kindle-style home screen and library plugin, by the same author), Librera, Mihon, EinkBro, inkOS, Key Mapper, AnkiDroid, Kiwix, Material Files, LocalSend, Syncthing-Fork, F-Droid, Aurora Store and Obtainium. It links only to official sources, never to APK mirror sites. The one exception is the Play Store, which Google doesn't offer as a download; the app checks Google's signature on it before installing (see [Google Play](#google-play)).
 
 ### Files
 
-Choose **Files** to browse the tablet's storage. Open folders, **Upload files** (or drop them on the list), **Download** to your computer, and **Delete** files or empty folders. The Android folder, where apps keep their data, can't be changed.
+Choose **Files** to browse the tablet's storage, or its SD card when one is in. Open folders, **Upload files** (or drop them on the list), make a **New folder** and **Rename** items. Tick items or **Select all** to **Download** them (folders and several items come as one zip) or **Delete** them; folders are deleted with everything in them, after showing how many files that is. The Android folder, where apps keep their data, can't be changed.
 
 ### Sleep picture
 
-1. Drop a picture onto the drawing of the tablet, or use **Choose picture**.
+1. In the **Tablet** tab, drop a picture onto the drawing of the tablet, or use **Choose picture**.
 2. Keep **Fit to screen** on. The app resizes it to 758 × 1024, the tablet's screen size.
 3. Choose **Send to tablet**.
 4. On the tablet: open **Storage**, then **Pictures**, long-press the picture and set it as the screensaver.
@@ -165,7 +192,7 @@ Set it from the **file browser**. The hidden Wallpaper Settings page crashes on 
 
 ### Google Play
 
-The left panel shows the state of Google Play:
+The **Tablet** tab shows the state of Google Play:
 
 - **Play Store missing.** The C69 M Star's Star Education firmware comes with Google Play services but no Play Store. Download Google's Play Store APK (the **nodpi** version), for example from [APKMirror](https://www.apkmirror.com/apk/google-inc/google-play-store/), and choose it with **Install Play Store**. The app reads the file's manifest and signing certificate and only installs it if it's `com.android.vending` and signed by Google: either with Google's Play Store key (SHA-1 `38:91:8A:45:3D:07:19:93:54:F8:B1:9A:F0:5E:C6:56:2C:ED:57:88`) or with the same key as the Google apps that came on your tablet. Anything else is refused. Choose a plain `.apk`, not an XAPK bundle.
 
@@ -226,7 +253,7 @@ The **Google** group in the Debloat list holds Google Play Store, Google Play se
 - **Your Google account is signed out.** Android removes it from the tablet once Play services is gone. Sign in again after bringing Google back.
 - **Alternatives** that work without Google: [Aurora Store](https://f-droid.org/packages/com.aurora.store/) (free apps from Google Play, no account needed), [F-Droid](https://f-droid.org/) and [Obtainium](https://github.com/ImranR98/Obtainium/releases/latest).
 - **Play services and the framework keep their data** (`pm uninstall -k --user 0`), so the GSF ID you registered with Google survives. The Play Store and the small apps don't, so any Play Store APK can go back on.
-- **Undo it** with **Bring Google back** in the Google group, or **Turn on Google Play** in the left panel. Play services and the framework come straight back. The Play Store on the C69 was installed after the firmware, so removing it deletes its files: install it again with **Install Play Store**. Restart the tablet and sign in to Google again. The small Google apps come back when the Play Store reinstalls them.
+- **Undo it** with **Bring Google back** in the Google group, or **Turn on Google Play** in the **Tablet** tab. Play services and the framework come straight back. The Play Store on the C69 was installed after the firmware, so removing it deletes its files: install it again with **Install Play Store**. Restart the tablet and sign in to Google again. The small Google apps come back when the Play Store reinstalls them.
 - **Restore all apps** doesn't bring Google back; it has its own button.
 - The app never removes anything the tablet needs to work, like WebView, the permission controller, the package installer or the keyboard, whatever you choose.
 
@@ -296,11 +323,11 @@ On a Mac, the first run may say the app is from an unidentified developer. Right
 
 ## Troubleshooting
 
-**Help and FAQ** in the app's left panel opens these instructions and answers in a new tab.
+**Help** in the app's top bar opens these instructions and answers in a new tab.
 
-**Show activity** in the left panel opens a side panel with every command the app sends to the tablet and what the tablet answers, updated as it happens.
+**Activity** in the top bar opens a side panel with every command the app sends to the tablet and what the tablet answers, updated as it happens.
 
-To report a problem, choose **Copy logs** in the left panel, then paste them into [a new issue](https://github.com/RodrickRK/boox-debloat/issues/new) with what you tried. The logs only cover this run of the app. They show just the last four characters of the tablet's serial number and hide your user folder.
+To report a problem, choose **Copy logs** in the top bar, then paste them into [a new issue](https://github.com/RodrickRK/boox-debloat/issues/new) with what you tried. The logs only cover this run of the app. They show just the last four characters of the tablet's serial number and hide your user folder.
 
 - **"Plug in your tablet" doesn't go away.** Check that USB Debug Mode is on and the cable carries data, then press **Refresh**. Run `adb devices` to see whether your computer can see the tablet.
 - **Wireless debugging keeps turning off.** Android switches it off when the tablet restarts or Wi-Fi drops, and Boox turns Wi-Fi off when the screen sleeps. See [Use Wi-Fi instead of the cable](#use-wi-fi-instead-of-the-cable-optional) for how to make it last.

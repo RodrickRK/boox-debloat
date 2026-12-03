@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -25,6 +26,7 @@ const idleTimeout = 5 * time.Minute
 
 func main() {
 	demo := flag.Bool("demo", false, "try the app with a pretend tablet; nothing is sent to a real device")
+	demoKind := flag.String("demo-tablet", "c69", "with -demo: which pretend tablet (c69, x6, unknown, android6)")
 	noBrowser := flag.Bool("no-browser", false, "don't open the browser automatically")
 	port := flag.Int("port", 0, "port to listen on (default: any free port)")
 	serial := flag.String("serial", "", "use this device when several are connected")
@@ -44,7 +46,18 @@ func main() {
 
 	var be Backend
 	if *demo {
-		be = newDemoBackend(cats[0])
+		t, ok := demoTabletFor(*demoKind)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "Unknown -demo-tablet. Use c69, x6, unknown or android6.")
+			os.Exit(2)
+		}
+		var c *Catalog
+		for _, x := range cats {
+			if strings.EqualFold(x.Match.Model[0], t.Model) {
+				c = x
+			}
+		}
+		be = newDemoTablet(t, c)
 	} else {
 		be = &adbBackend{path: findAdb()}
 		if !be.Available() {

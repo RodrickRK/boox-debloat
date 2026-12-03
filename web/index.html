@@ -11,84 +11,39 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div class="page">
+<p class="demo" id="demo" hidden>Demo mode. Nothing here is sent to a real tablet.</p>
 
-  <p class="demo" id="demo" hidden>Demo mode. Nothing here is sent to a real tablet.</p>
-
-  <header class="device">
-    <div class="tablet" id="tablet">
-      <div class="screen" id="screen">
-        <img id="preview" alt="" hidden>
-        <p class="screen-hint" id="screenHint">Drop a picture here</p>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="who">
+      <svg class="who-icon" viewBox="0 0 24 32" aria-hidden="true"><rect x="1.5" y="1.5" width="21" height="29" rx="3.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="5" y="5" width="14" height="18" fill="none" stroke="currentColor" stroke-width="1.2"/><line x1="10" y1="27" x2="14" y2="27" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <div class="who-text">
+        <h1 id="deviceName">Boox Debloat</h1>
+        <p class="device-meta" id="deviceMeta" hidden></p>
       </div>
-      <span class="back-button" aria-hidden="true"></span>
-    </div>
-
-    <div class="device-info">
-      <h1 id="deviceName">Boox Debloat</h1>
-      <p class="device-meta" id="deviceMeta" hidden></p>
       <div class="conn" id="conn">
         <span class="conn-dot" aria-hidden="true"></span>
         <span id="connText" role="status">Looking for your tablet…</span>
         <button type="button" class="text-button conn-refresh" id="refreshBtn" hidden>Refresh</button>
       </div>
-      <nav class="views" id="views" aria-label="Sections" hidden>
-        <button type="button" class="view-link" data-view="debloat" aria-current="page">Debloat</button>
-        <button type="button" class="view-link" data-view="apps">Apps</button>
-        <button type="button" class="view-link" data-view="files">Files</button>
-      </nav>
-      <p class="sleep-status" id="sleepStatus" hidden></p>
-      <div class="play-status" id="playStatus" hidden>
-        <p id="playText"></p>
-        <button type="button" class="outline-button" id="enablePlay" hidden>Turn on Google Play</button>
-        <div class="play-install" id="playInstall" hidden>
-          <p class="play-help">This firmware doesn't include the Play Store. Download Google's Play Store APK (the <strong>nodpi</strong> version), for example from <a href="https://www.apkmirror.com/apk/google-inc/google-play-store/" target="_blank" rel="noopener noreferrer">APKMirror</a>, then choose it here. The app only installs it if it's signed by Google. If APKPure offers an XAPK, pick a plain APK instead.</p>
-          <label class="file-button">
-            <input type="file" id="playInput" accept=".apk,application/vnd.android.package-archive">
-            <span>Install Play Store</span>
-          </label>
-        </div>
-        <p class="play-msg" id="playMsg" hidden></p>
-      </div>
-
-      <form class="picture" id="pictureForm" hidden>
-        <p class="picture-title">Sleep picture</p>
-        <label class="file-button">
-          <input type="file" id="pictureInput" accept="image/png,image/jpeg,image/gif">
-          <span>Choose picture</span>
-        </label>
-        <label class="check">
-          <input type="checkbox" id="fit" checked>
-          <span>Fit to screen (758 × 1024)</span>
-        </label>
-        <p class="picture-info" id="pictureInfo"></p>
-        <button type="submit" class="button" id="sendPicture" disabled>Send to tablet</button>
-        <p class="picture-done" id="pictureDone" hidden></p>
-      </form>
-
-      <div class="restart" id="restartBox" hidden>
-        <button type="button" class="outline-button" id="restartBtn">Restart tablet</button>
-        <button type="button" class="outline-button" id="wifiBtn" hidden>Switch to Wi-Fi</button>
-        <p class="wifi-note" id="wifiNote" hidden></p>
-      </div>
-
-      <nav class="help-links" aria-label="Help">
-        <a href="help.html" target="_blank" rel="noopener">Help and FAQ</a>
-        <button type="button" class="text-button" id="showActivity" aria-controls="activity" aria-expanded="false">Show activity</button>
-        <button type="button" class="text-button" id="copyLogs">Copy logs</button>
-        <span class="copy-note" id="copyNote" role="status"></span>
-      </nav>
-
-      <footer class="credit">
-        <p class="app-version" id="appVersion" hidden></p>
-        <p>Created by <a class="tekki" href="https://www.tekki.studio" target="_blank" rel="noopener noreferrer">tekki</a></p>
-        <a class="coffee" href="https://buymeacoffee.com/tekki.studio" target="_blank" rel="noopener noreferrer">
-          <img src="bmc-logo.svg" alt="" width="14" height="20">
-          <span>Buy me a coffee</span>
-        </a>
-      </footer>
     </div>
-  </header>
+    <nav class="tabs" id="views" aria-label="Sections" hidden>
+      <button type="button" class="view-link" data-view="debloat" aria-current="page">Debloat</button>
+      <button type="button" class="view-link" data-view="apps">Apps</button>
+      <button type="button" class="view-link" data-view="files">Files</button>
+      <button type="button" class="view-link" data-view="tablet">Tablet</button>
+    </nav>
+    <nav class="help-links" aria-label="Help">
+      <a href="help.html" target="_blank" rel="noopener">Help</a>
+      <button type="button" class="text-button" id="showActivity" aria-controls="activity" aria-expanded="false">Activity</button>
+      <button type="button" class="text-button" id="copyLogs">Copy logs</button>
+      <span class="copy-note" id="copyNote" role="status"></span>
+    </nav>
+  </div>
+</header>
+
+<div class="page">
+  <div class="banners" id="banners" hidden></div>
 
   <main id="main">
     <section class="message" id="message" hidden></section>
@@ -98,7 +53,7 @@
       <p>The tablet and this computer must be on the same Wi-Fi network.</p>
 
       <h3>Easiest: start with USB</h3>
-      <p>Connect once with the cable, press <strong>Switch to Wi-Fi</strong> under the tablet's name, then unplug. This lasts until the tablet restarts.</p>
+      <p>Connect once with the cable, press <strong>Switch to Wi-Fi</strong> in the Tablet tab, then unplug. This lasts until the tablet restarts.</p>
 
       <h3>Without a cable: wireless debugging</h3>
       <p class="row-why">Needs Android 11 or newer, and a firmware that shows Developer options. If yours doesn't, use the USB way above.</p>
@@ -133,40 +88,56 @@
       <p class="wifi-msg" id="wifiMsg" role="status" hidden></p>
     </section>
 
-    <p class="unsupported" id="unsupported" hidden></p>
-
     <div id="lists" hidden>
-      <section class="group">
-        <div class="group-head">
-          <h2>Safe to remove</h2>
-          <button type="button" class="text-button" id="removeAll">Remove all</button>
+      <section class="summary" id="summary">
+        <h2 id="summaryTitle"></h2>
+        <p class="summary-text" id="summaryText"></p>
+        <div class="summary-actions">
+          <button type="button" class="button" id="summaryRemove">Review and remove</button>
+          <button type="button" class="outline-button" id="chooseApps" aria-expanded="false" aria-controls="choose">Choose apps</button>
         </div>
-        <p class="group-note">Switch off to remove. Switch back on to bring it back.</p>
-        <ul class="rows" id="removeList"></ul>
       </section>
 
-      <div class="side-groups">
-        <section class="group">
-          <div class="group-head"><h2>Turned off, not removed</h2></div>
-          <ul class="rows" id="disableList"></ul>
-        </section>
+      <div id="choose" hidden>
+        <div class="two-col-lists">
+          <section class="group">
+            <div class="group-head">
+              <h2>Safe to remove</h2>
+              <button type="button" class="text-button" id="removeAll">Tick all</button>
+            </div>
+            <p class="group-note" id="removeNote">Reviewed for this tablet: removing these doesn't break anything.</p>
+            <ul class="rows" id="removeList"></ul>
+          </section>
 
-        <section class="group" id="googleGroup">
-          <div class="group-head">
-            <h2>Google</h2>
-            <button type="button" class="text-button" id="googleBack" hidden>Bring Google back</button>
-          </div>
-          <p class="group-note">De-Google removes these from the tablet. Play services and the framework keep their data, so your GSF ID stays registered if Google comes back. Apps that rely on Google services may stop working.</p>
-          <ul class="rows" id="googleList"></ul>
-          <button type="button" class="outline-button danger-button" id="degoogle">De-Google…</button>
-        </section>
+          <section class="group" id="disableGroup">
+            <div class="group-head"><h2>Turn off if you like</h2></div>
+            <p class="group-note">Turned off, not removed. They come back with one tap.</p>
+            <ul class="rows" id="disableList"></ul>
+          </section>
+        </div>
 
-        <section class="group">
-          <div class="group-head"><h2>Always kept</h2></div>
-          <p class="group-note">The sleep screen and updates need these. The tool never removes them, or anything else the tablet needs to work.</p>
+        <details class="fold" id="unrevGroup">
+          <summary><span id="unrevTitle">Unreviewed apps</span></summary>
+          <p class="banner warn">These haven't been checked for this tablet. Removing the wrong one can break features. Settings, the home screen, the keyboard and the tablet's data stores are never listed.</p>
+          <ul class="rows" id="unrevList"></ul>
+        </details>
+
+        <details class="fold" id="keptGroup">
+          <summary><span id="keptTitle">Always kept</span></summary>
+          <p class="group-note" id="keptNote">The tablet needs these to work, so the tool never removes them.</p>
           <ul class="rows" id="protectedList"></ul>
-        </section>
+        </details>
       </div>
+
+      <section class="group google" id="googleGroup">
+        <div class="group-head">
+          <h2>Google</h2>
+          <button type="button" class="text-button" id="googleBack" hidden>Bring Google back</button>
+        </div>
+        <p class="group-note">De-Google removes these from the tablet. Play services and the framework keep their data, so your GSF ID stays registered if Google comes back. Apps that rely on Google services may stop working.</p>
+        <ul class="rows" id="googleList"></ul>
+        <button type="button" class="outline-button danger-button" id="degoogle">De-Google…</button>
+      </section>
     </div>
 
     <div id="appsView" class="two-col" hidden>
@@ -200,8 +171,10 @@
 
     <div id="filesView" hidden>
       <section class="group">
+        <div class="volumes" id="volumes" role="group" aria-label="Storage" hidden></div>
         <div class="group-head files-head">
           <nav class="crumbs" id="crumbs" aria-label="Folder"></nav>
+          <button type="button" class="outline-button small" id="newFolder">New folder</button>
           <label class="file-button small">
             <input type="file" id="uploadInput" multiple>
             <span>Upload files</span>
@@ -211,15 +184,95 @@
             <span>Upload folder</span>
           </label>
         </div>
-        <p class="group-note">Drop files or folders anywhere on this list to copy them into this folder.</p>
+        <p class="group-note" id="filesNote">Drop files or folders anywhere on this list to copy them into this folder.</p>
         <p class="status-line" id="filesStatus" role="status" hidden></p>
+        <div class="select-bar" id="selectBar" hidden>
+          <label class="select-all"><input type="checkbox" id="selectAll"> <span id="selectCount">Select all</span></label>
+          <span class="select-actions" id="selectActions" hidden>
+            <button type="button" class="text-button" id="selDownload">Download</button>
+            <button type="button" class="text-button danger" id="selDelete">Delete</button>
+            <button type="button" class="text-button" id="selClear">Clear</button>
+          </span>
+          <span class="select-note" id="selectNote"></span>
+        </div>
         <ul class="rows files" id="filesList"></ul>
       </section>
+    </div>
+
+    <div id="tabletView" hidden>
+      <div class="tablet-grid">
+        <section class="card tablet-card">
+          <div class="tablet" id="tablet">
+            <div class="screen" id="screen">
+              <img id="preview" alt="" hidden>
+              <p class="screen-hint" id="screenHint">Drop a picture here</p>
+            </div>
+            <span class="back-button" aria-hidden="true"></span>
+          </div>
+          <form class="picture" id="pictureForm" hidden>
+            <h2>Sleep picture</h2>
+            <p class="sleep-status" id="sleepStatus" hidden></p>
+            <label class="file-button">
+              <input type="file" id="pictureInput" accept="image/png,image/jpeg,image/gif">
+              <span>Choose picture</span>
+            </label>
+            <label class="check">
+              <input type="checkbox" id="fit" checked>
+              <span id="fitLabel">Fit to screen</span>
+            </label>
+            <p class="picture-info" id="pictureInfo"></p>
+            <button type="submit" class="button" id="sendPicture" disabled>Send to tablet</button>
+            <p class="picture-done" id="pictureDone" hidden></p>
+          </form>
+          <p class="group-note" id="noPicture" hidden></p>
+        </section>
+
+        <div class="tablet-side">
+          <section class="card play-status" id="playStatus" hidden>
+            <h2>Google Play</h2>
+            <p id="playText"></p>
+            <button type="button" class="outline-button" id="enablePlay" hidden>Turn on Google Play</button>
+            <div class="play-install" id="playInstall" hidden>
+              <p class="play-help">This firmware doesn't include the Play Store. Download Google's Play Store APK (the <strong>nodpi</strong> version), for example from <a href="https://www.apkmirror.com/apk/google-inc/google-play-store/" target="_blank" rel="noopener noreferrer">APKMirror</a>, then choose it here. The app only installs it if it's signed by Google. If APKPure offers an XAPK, pick a plain APK instead.</p>
+              <label class="file-button">
+                <input type="file" id="playInput" accept=".apk,application/vnd.android.package-archive">
+                <span>Install Play Store</span>
+              </label>
+            </div>
+            <p class="play-msg" id="playMsg" hidden></p>
+          </section>
+
+          <section class="card restart" id="restartBox">
+            <h2>Restart and Wi-Fi</h2>
+            <div class="card-actions">
+              <button type="button" class="outline-button" id="restartBtn">Restart tablet</button>
+              <button type="button" class="outline-button" id="wifiBtn" hidden>Switch to Wi-Fi</button>
+            </div>
+            <p class="wifi-note" id="wifiNote" hidden></p>
+          </section>
+
+          <section class="card" id="addTablet" hidden>
+            <h2>Help add this tablet</h2>
+            <p>This tablet isn't reviewed yet. Collect its details so someone can write a reviewed list for it. Nothing is sent anywhere: you choose whether to copy it or open a GitHub issue.</p>
+            <button type="button" class="outline-button" id="collectTablet">Collect this tablet's details</button>
+            <div class="add-out" id="addOut" hidden></div>
+          </section>
+        </div>
+      </div>
     </div>
 
     <section class="result" id="result" hidden></section>
   </main>
 </div>
+
+<footer class="credit">
+  <p class="app-version" id="appVersion" hidden></p>
+  <p>Created by <a class="tekki" href="https://www.tekki.studio" target="_blank" rel="noopener noreferrer">tekki</a></p>
+  <a class="coffee" href="https://buymeacoffee.com/tekki.studio" target="_blank" rel="noopener noreferrer">
+    <img src="bmc-logo.svg" alt="" width="14" height="20">
+    <span>Buy me a coffee</span>
+  </a>
+</footer>
 
 <div class="bar" id="bar" hidden>
   <div class="bar-inner">

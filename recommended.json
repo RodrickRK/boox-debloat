@@ -3,6 +3,7 @@
     "group": "Reading",
     "apps": [
       { "name": "KOReader", "ids": ["org.koreader.launcher.fdroid", "org.koreader.launcher"], "why": "Fast, full-featured reader made for e-ink. EPUB, PDF, DjVu and more.", "source": "F-Droid", "url": "https://f-droid.org/packages/org.koreader.launcher.fdroid/" },
+      { "name": "Kinda for KOReader", "plugin": true, "mine": true, "why": "A Kindle-style home screen, library, reading toolbar and settings for KOReader. It's a KOReader plugin, not an app: unzip it into koreader/plugins on the tablet (Files can copy it there).", "source": "GitHub", "url": "https://github.com/RodrickRK/kinda.koplugin/releases/latest" },
       { "name": "Librera Reader", "ids": ["com.foobnix.pro.pdf.reader", "com.foobnix.pdf.reader"], "why": "Simple reader with a library view and an e-ink mode.", "source": "F-Droid", "url": "https://f-droid.org/packages/com.foobnix.pro.pdf.reader/" }
     ]
   },

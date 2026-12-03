@@ -83,8 +83,9 @@ type loggedBackend struct {
 func (b loggedBackend) Shell(serial string, args ...string) (string, error) {
 	out, err := b.Backend.Shell(serial, args...)
 	cmd := strings.Join(args, " ")
-	if strings.HasPrefix(cmd, "getprop ") || strings.HasPrefix(cmd, "pm list packages") ||
-		strings.HasPrefix(cmd, "ls -la ") || cmd == userAppsCmd {
+	if cmd == "getprop" || strings.HasPrefix(cmd, "getprop ") || strings.HasPrefix(cmd, "pm list packages") ||
+		cmd == "pm list features" || strings.HasPrefix(cmd, "cmd package resolve-activity") ||
+		strings.HasPrefix(cmd, "settings get ") || strings.HasPrefix(cmd, "ls -la ") || cmd == userAppsCmd {
 		if err != nil {
 			b.log.add("adb shell %s: error: %v", cmd, err)
 		}

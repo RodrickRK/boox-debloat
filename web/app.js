@@ -14,12 +14,13 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   status: null,
-  apps: null,      // { remove, disable, protected, google, googleAccount }
+  apps: null,      // { remove, disable, protected, google, unreviewed, googleAccount }
   keepGoogle: new Set(), // Google extras to keep when de-Googling
   pending: new Map(), // id -> action
   busy: false,
   picture: null,   // File
-  view: "debloat", // debloat | apps | files
+  choose: false,   // Debloat: the lists are open under the summary
+  view: "debloat", // debloat | apps | files | tablet
   path: "/sdcard", // folder shown under Files
   userApps: null,
 };
@@ -208,26 +209,38 @@ function renderDevice(status) {
   if (!connected) {
     $("deviceName").textContent = "Boox Debloat";
     show("deviceMeta", false);
-    show("sleepStatus", false);
-    show("playStatus", false);
-    show("pictureForm", false);
-    show("restartBox", false);
     show("views", false);
+    show("banners", false);
     return;
   }
-  show("restartBox", true);
-  // Wireless debugging needs Android 11 or later; the X6 has Android 8.1.
-  show("wifiBtn", !status.wifi && !status.demo && parseFloat(status.android) >= 11);
   show("views", true);
-  $("deviceName").textContent = status.name || status.model || "Android device";
+  $("deviceName").textContent = status.name || status.model || "Android tablet";
   const fw = (status.firmware.match(/(\d+\.\d+\.\d+)/) || [])[1] || status.firmware;
   const meta = $("deviceMeta");
-  meta.textContent = `Firmware ${fw}, Android ${status.android}`;
+  meta.textContent = fw ? `Firmware ${fw} · Android ${status.android}` : `Android ${status.android}`;
   meta.title = status.firmware; // full build name on hover
   show("deviceMeta", true);
-  // The sleep picture is set the Onyx way, so it's only offered on Onyx firmware.
-  show("pictureForm", status.supported && status.onyxExtras);
-  show("screenHint", !!status.onyxExtras && !state.picture);
+  renderTabletTab(status);
+}
+
+// The Tablet tab: only what this tablet's firmware supports.
+function renderTabletTab(status) {
+  const f = status.features || {};
+  const pic = f.sleepPicture;
+  // Wireless debugging needs Android 11 or later.
+  show("wifiBtn", !status.wifi && !status.demo && parseFloat(status.android) >= 11);
+  show("pictureForm", !!pic);
+  $("screen").style.aspectRatio = pic ? `${pic.width} / ${pic.height}` : "3 / 4";
+  $("tablet").classList.toggle("generic", !status.known);
+  $("tablet").classList.toggle("can-drop", !!pic);
+  show("screenHint", !!pic && !state.picture);
+  if (pic) $("fitLabel").textContent = `Fit to screen (${pic.width} × ${pic.height})`;
+  const note = $("noPicture");
+  note.hidden = !!pic;
+  note.textContent = status.known
+    ? `Setting a sleep picture from here isn't supported on the ${status.name}'s firmware.`
+    : "Sleep pictures are set differently on each firmware, so this tablet needs a reviewed list first.";
+  show("addTablet", !status.known);
 }
 
 // The line under the tablet's name: a dot, what's happening, and Refresh.
@@ -297,11 +310,6 @@ async function refreshStatus() {
     show("result", false);
     return;
   }
-  show("unsupported", !status.supported);
-  if (!status.supported) {
-    $("unsupported").textContent =
-      `This tool is made for the ${status.expected}. This device reports "${status.model}", so changes are turned off.`;
-  }
   const fresh = !was || was.state !== "device" || was.serial !== status.serial;
   if (fresh || !state.apps) await loadApps();
   if (fresh) loadView();
@@ -313,9 +321,10 @@ async function refreshStatus() {
 
 function showView(connected) {
   show("lists", connected && state.view === "debloat");
-  show("bar", connected && state.view === "debloat");
+  show("bar", connected && state.view === "debloat" && (state.choose || state.pending.size > 0));
   show("appsView", connected && state.view === "apps");
   show("filesView", connected && state.view === "files");
+  show("tabletView", connected && state.view === "tablet");
   for (const b of document.querySelectorAll(".view-link")) {
     if (b.dataset.view === state.view) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
@@ -324,19 +333,21 @@ function showView(connected) {
 
 function loadView() {
   if (state.view === "apps") loadUserApps();
-  if (state.view === "files") loadFiles(state.path);
+  if (state.view === "files") loadVolumes().then(() => loadFiles(state.path));
+}
+
+function goView(view) {
+  if (state.view === view) return;
+  state.view = view;
+  show("result", false);
+  const s = state.status;
+  showView(!!(token && s && s.adb && s.state === "device"));
+  loadView();
+  window.scrollTo({ top: 0 });
 }
 
 for (const b of document.querySelectorAll(".view-link")) {
-  b.addEventListener("click", () => {
-    if (state.view === b.dataset.view) return;
-    state.view = b.dataset.view;
-    show("result", false);
-    const s = state.status;
-    showView(!!(token && s && s.adb && s.state === "device"));
-    loadView();
-    window.scrollTo({ top: 0 });
-  });
+  b.addEventListener("click", () => goView(b.dataset.view));
 }
 
 const supportedNow = () => !!(state.status && state.status.supported);
@@ -414,7 +425,7 @@ function userAppRow(app) {
 
 function recRow(app) {
   const text = el("div", { class: "row-text" },
-    el("span", { class: "row-name" }, app.name),
+    el("span", { class: "row-name" }, app.name, app.mine ? el("span", { class: "tag-mine" }, "More from me") : null),
     el("span", { class: "row-why" }, app.why));
   const actions = el("div", { class: "rec-actions" },
     app.installed ? el("span", { class: "tag-installed" }, "Installed") : null,
@@ -519,93 +530,346 @@ async function collectEntry(entry, prefix, out) {
 // Files
 // ---------------------------------------------------------------------------
 
+// The storage being shown: the tablet's own, or an SD card.
+const fm = {
+  volumes: [{ path: "/sdcard", name: "Tablet storage", writable: true }],
+  entries: [],
+  selected: new Set(), // names in the folder shown
+  renaming: null,      // name being renamed
+  creating: false,     // typing a new folder's name
+  working: false,      // a delete or download is running
+};
+
+const volumeOf = (p) => fm.volumes.find((v) => p === v.path || p.startsWith(v.path + "/")) || fm.volumes[0];
+const currentVolume = () => volumeOf(state.path);
+const canWrite = () => supportedNow() && currentVolume().writable;
+
+// "Storage / Books", or "SD card / Books".
+function placeName(p) {
+  const v = volumeOf(p);
+  return [v.name, ...p.slice(v.path.length).split("/").filter(Boolean)].join(" / ");
+}
+
+// Mirrors the server: a storage root and its Android folder stay put.
+function deletable(p) {
+  const root = volumeOf(p).path;
+  return p !== root && p !== root + "/Android" && !p.startsWith(root + "/Android/");
+}
+
+async function loadVolumes() {
+  try {
+    const data = await api("volumes");
+    fm.volumes = data.volumes;
+  } catch (_) { /* keep what we had */ }
+  if (!fm.volumes.some((v) => state.path === v.path || state.path.startsWith(v.path + "/"))) state.path = "/sdcard";
+  renderVolumes();
+}
+
+function renderVolumes() {
+  const box = $("volumes");
+  box.hidden = fm.volumes.length < 2;
+  const cur = currentVolume().path;
+  box.replaceChildren(...fm.volumes.map((v) =>
+    el("button", {
+      type: "button",
+      class: "volume",
+      "aria-pressed": v.path === cur ? "true" : "false",
+      onclick: () => { if (v.path !== cur) openFolder(v.path); },
+    }, v.name)));
+}
+
 async function loadFiles(path) {
   let data;
   try {
     data = await api("files?path=" + encodeURIComponent(path));
   } catch (err) {
     setStatus("filesStatus", err.message, "bad");
+    const root = volumeOf(path).path;
+    if (path !== root) return loadFiles(root);
     if (path !== "/sdcard") return loadFiles("/sdcard");
     return;
   }
+  if (data.path !== state.path) {
+    fm.selected.clear();
+    fm.renaming = null;
+    fm.creating = false;
+  }
   state.path = data.path;
+  fm.entries = data.entries;
+  // Forget picks that are gone.
+  for (const n of [...fm.selected]) if (!fm.entries.some((e) => e.name === n)) fm.selected.delete(n);
+  renderVolumes();
   renderCrumbs(data.path);
-  const rows = data.entries.map(fileRow);
-  $("filesList").replaceChildren(...(rows.length ? rows : [el("li", { class: "empty" }, "This folder is empty. Drop files here to copy them in.")]));
+  renderFiles();
 }
 
 function renderCrumbs(path) {
-  const parts = path.split("/").filter(Boolean); // ["sdcard", "Books", ...]
+  const v = volumeOf(path);
+  const parts = path.slice(v.path.length).split("/").filter(Boolean);
+  const crumbs = [{ label: v.name, full: v.path }];
+  parts.forEach((part, i) => crumbs.push({ label: part, full: v.path + "/" + parts.slice(0, i + 1).join("/") }));
   const nodes = [];
-  parts.forEach((part, i) => {
-    const full = "/" + parts.slice(0, i + 1).join("/");
-    const label = i === 0 ? "Storage" : part;
+  crumbs.forEach((c, i) => {
     if (i > 0) nodes.push(el("span", { class: "sep", "aria-hidden": "true" }, "/"));
-    if (i === parts.length - 1) nodes.push(el("span", { "aria-current": "location" }, label));
-    else nodes.push(el("button", { type: "button", onclick: () => openFolder(full) }, label));
+    if (i === crumbs.length - 1) nodes.push(el("span", { "aria-current": "location" }, c.label));
+    else nodes.push(el("button", { type: "button", onclick: () => openFolder(c.full) }, c.label));
   });
   $("crumbs").replaceChildren(...nodes);
 }
 
 function openFolder(path) {
   setStatus("filesStatus", "");
+  fm.selected.clear();
   loadFiles(path);
 }
 
-const deletable = (p) => p !== "/sdcard" && p !== "/sdcard/Android" && !p.startsWith("/sdcard/Android/");
+const fullPath = (name) => state.path + "/" + name;
+const selectable = () => fm.entries.filter((e) => deletable(fullPath(e.name)));
+
+function renderFiles() {
+  const write = canWrite();
+  for (const id of ["uploadInput", "uploadFolderInput"]) {
+    $(id).disabled = !write;
+    $(id).parentElement.classList.toggle("disabled", !write);
+  }
+  $("newFolder").disabled = !write || fm.working;
+  const v = currentVolume();
+  $("filesNote").textContent = v.writable
+    ? "Drop files or folders anywhere on this list to copy them into this folder."
+    : "This tablet only lets the app read the SD card. You can download from it, but not change it.";
+
+  const rows = fm.entries.map(fileRow);
+  if (fm.creating) rows.unshift(newFolderRow());
+  $("filesList").replaceChildren(...(rows.length ? rows : [el("li", { class: "empty" }, write ? "This folder is empty. Drop files here to copy them in." : "This folder is empty.")]));
+  renderSelectBar();
+  const input = $("filesList").querySelector("input.name-input");
+  if (input) { input.focus(); input.select(); }
+}
+
+function renderSelectBar() {
+  const can = selectable();
+  const n = fm.selected.size;
+  const all = $("selectAll");
+  all.disabled = !can.length || fm.working;
+  all.checked = can.length > 0 && n === can.length;
+  all.indeterminate = n > 0 && n < can.length;
+  $("selectCount").textContent = n ? `${n} selected` : "Select all";
+  show("selectActions", n > 0);
+  $("selDownload").disabled = fm.working;
+  $("selDelete").disabled = fm.working || !canWrite();
+  $("selClear").disabled = fm.working;
+  const skipped = fm.entries.length - can.length;
+  $("selectNote").textContent = n && n === can.length && skipped ? "Android folder skipped (app data)" : "";
+  $("selectBar").hidden = !fm.entries.length;
+}
+
+function toggle(name, on) {
+  if (on) fm.selected.add(name); else fm.selected.delete(name);
+  renderSelectBar();
+}
 
 function fileRow(entry) {
-  const full = state.path + "/" + entry.name;
-  const name = entry.dir
-    ? el("button", { type: "button", class: "file-name", onclick: () => openFolder(full) }, entry.name)
-    : el("span", { class: "file-name" }, entry.name);
-  const meta = entry.dir ? "Folder" : `${formatSize(entry.size)}, ${entry.modified}`;
-  const actions = el("div", { class: "row-actions" },
-    entry.dir ? null : el("button", { type: "button", class: "text-button", onclick: () => download(full, entry.name) }, "Download"),
-    deletable(full) ? el("button", { type: "button", class: "text-button danger", disabled: !supportedNow(), onclick: () => removeFile(full, entry) }, "Delete") : null);
-  return el("li", { class: "row" }, el("div", { class: "row-text" }, name, el("span", { class: "row-why" }, meta)), actions);
-}
+  const full = fullPath(entry.name);
+  const canPick = deletable(full);
+  const box = el("input", {
+    type: "checkbox",
+    class: "pick",
+    "aria-label": "Select " + entry.name,
+    disabled: !canPick || fm.working,
+    title: canPick ? null : "App data: can't be selected",
+    onchange: (e) => toggle(entry.name, e.target.checked),
+  });
+  box.checked = fm.selected.has(entry.name);
 
-async function download(path, name) {
-  setStatus("filesStatus", `Copying ${name} from the tablet…`);
-  state.busy = true;
-  try {
-    const res = await fetch("/api/download?path=" + encodeURIComponent(path), { headers: { "X-Token": token } });
-    if (!res.ok) {
-      let msg = "Couldn't download it.";
-      try { msg = (await res.json()).error || msg; } catch (_) { /* not JSON */ }
-      throw new Error(msg);
-    }
-    const url = URL.createObjectURL(await res.blob());
-    const a = el("a", { href: url, download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    setStatus("filesStatus", `Downloaded ${name}. It's in your browser's downloads.`, "good");
-  } catch (err) {
-    setStatus("filesStatus", err.message === "Failed to fetch" ? "The app isn't running." : err.message, "bad");
-  } finally {
-    state.busy = false;
+  let name;
+  if (fm.renaming === entry.name) {
+    name = nameInput(entry.name, (v) => renameEntry(entry, v), () => { fm.renaming = null; renderFiles(); });
+  } else {
+    name = entry.dir
+      ? el("button", { type: "button", class: "file-name dir", onclick: () => openFolder(full) }, entry.name)
+      : el("span", { class: "file-name" }, entry.name);
   }
+  const meta = entry.dir ? "Folder" : `${formatSize(entry.size)}, ${entry.modified}`;
+  const write = canWrite() && canPick && !fm.working;
+  const actions = el("div", { class: "row-actions" },
+    el("button", { type: "button", class: "text-button", disabled: fm.working, onclick: () => downloadPaths([full]) }, "Download"),
+    canPick ? el("button", { type: "button", class: "text-button", disabled: !write, onclick: () => { fm.renaming = entry.name; fm.creating = false; renderFiles(); } }, "Rename") : null,
+    canPick ? el("button", { type: "button", class: "text-button danger", disabled: !write, onclick: () => deletePaths([entry.name]) }, "Delete") : null);
+  return el("li", { class: "row file-row" + (box.checked ? " picked" : "") }, box,
+    el("div", { class: "row-text" }, name, el("span", { class: "row-why" }, meta)), actions);
 }
 
-async function removeFile(path, entry) {
-  const what = entry.dir ? "folder" : "file";
-  const body = [el("p", {}, entry.dir
-    ? `${entry.name} is deleted from the tablet. Only empty folders can be deleted.`
-    : `${entry.name} is deleted from the tablet. This can't be undone.`)];
-  if (!(await confirmDialog(`Delete this ${what}?`, body, "Delete"))) return;
-  state.busy = true;
+// A text field for a name: Enter saves, Esc cancels.
+function nameInput(value, onSave, onCancel) {
+  let done = false;
+  const input = el("input", { type: "text", class: "name-input", value, "aria-label": "Name", spellcheck: "false", autocomplete: "off" });
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    if (save && input.value.trim() && input.value.trim() !== value) onSave(input.value.trim());
+    else onCancel();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(false));
+  return input;
+}
+
+function newFolderRow() {
+  const input = nameInput("", createFolder, () => { fm.creating = false; renderFiles(); });
+  input.placeholder = "New folder name";
+  return el("li", { class: "row file-row" }, el("span", { class: "pick" }),
+    el("div", { class: "row-text" }, input, el("span", { class: "row-why" }, "Enter to make it, Esc to cancel")));
+}
+
+async function createFolder(name) {
   try {
-    await postJSON("delete", { path });
-    setStatus("filesStatus", `Deleted ${entry.name}.`, "good");
+    await postJSON("mkdir", { path: state.path, name });
+    fm.creating = false;
+    setStatus("filesStatus", `Made the folder ${name}.`, "good");
   } catch (err) {
     setStatus("filesStatus", err.message, "bad");
-  } finally {
-    state.busy = false;
-    await loadFiles(state.path);
+    fm.creating = false;
   }
+  await loadFiles(state.path);
+}
+
+async function renameEntry(entry, name) {
+  try {
+    await postJSON("rename", { path: fullPath(entry.name), name });
+    if (fm.selected.delete(entry.name)) fm.selected.add(name);
+    setStatus("filesStatus", `Renamed ${entry.name} to ${name}.`, "good");
+  } catch (err) {
+    setStatus("filesStatus", err.message, "bad");
+  }
+  fm.renaming = null;
+  await loadFiles(state.path);
+}
+
+$("newFolder").addEventListener("click", () => {
+  fm.creating = true;
+  fm.renaming = null;
+  renderFiles();
+});
+$("selectAll").addEventListener("change", (e) => {
+  fm.selected = new Set(e.target.checked ? selectable().map((x) => x.name) : []);
+  renderFiles();
+});
+$("selClear").addEventListener("click", () => { fm.selected.clear(); renderFiles(); });
+$("selDelete").addEventListener("click", () => deletePaths([...fm.selected]));
+$("selDownload").addEventListener("click", () => downloadPaths([...fm.selected].map(fullPath)));
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// Runs fn with the list locked, so nothing changes under a long job.
+async function working(fn) {
+  fm.working = true;
+  state.busy = true;
+  renderFiles();
+  try {
+    return await fn();
+  } finally {
+    fm.working = false;
+    state.busy = false;
+  }
+}
+
+async function deletePaths(names) {
+  if (!names.length) return;
+  const paths = names.map(fullPath);
+  let st;
+  setStatus("filesStatus", "Counting what's inside…");
+  try {
+    st = await postJSON("stats", { paths });
+  } catch (err) {
+    setStatus("filesStatus", err.message, "bad");
+    return;
+  }
+  setStatus("filesStatus", "");
+  const entries = names.map((n) => fm.entries.find((e) => e.name === n)).filter(Boolean);
+  const dirs = entries.filter((e) => e.dir).length;
+  const title = names.length === 1
+    ? `Delete ${names[0]}?`
+    : `Delete ${plural(names.length, "item")}?`;
+  const what = dirs || names.length > 1
+    ? `${plural(st.files, "file")}, ${formatSize(st.bytes)}${dirs ? `, including everything inside ${dirs === 1 && names.length === 1 ? "the folder" : plural(dirs, "folder")}` : ""}.`
+    : `${formatSize(entries[0] ? entries[0].size : st.bytes)}.`;
+  const body = [el("p", {}, `${what} ${names.length === 1 ? "It's" : "They're"} deleted from the tablet for good. This can't be undone.`)];
+  if (names.length > 1) {
+    const shown = names.slice(0, 6);
+    body.push(el("ul", { class: "dialog-list" }, shown.map((n) => el("li", {}, n)),
+      names.length > shown.length ? el("li", { class: "more" }, `and ${names.length - shown.length} more`) : null));
+  }
+  if (!(await confirmDialog(title, body, "Delete"))) return;
+  await working(async () => {
+    setStatus("filesStatus", `Deleting ${plural(names.length, "item")}…`);
+    try {
+      const res = await postJSON("delete", { paths });
+      for (const n of names) fm.selected.delete(n);
+      if (!res.failed.length) {
+        flash();
+        setStatus("filesStatus", names.length === 1 ? `Deleted ${names[0]}.` : `Deleted ${plural(res.deleted, "item")}.`, "good");
+      } else {
+        const list = res.failed.map((f) => `${f.name} (${f.error})`).join(", ");
+        setStatus("filesStatus", `Deleted ${res.deleted} of ${names.length}. Couldn't delete: ${list}.`, "bad");
+      }
+    } catch (err) {
+      setStatus("filesStatus", err.message, "bad");
+    }
+  });
+  await loadFiles(state.path);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Copies the items from the tablet with progress, then lets the browser
+// save them: one file as itself, anything else as a zip.
+async function downloadPaths(paths) {
+  if (!paths.length) return;
+  const names = paths.map((p) => p.slice(p.lastIndexOf("/") + 1));
+  const label = names.length === 1 ? names[0] : plural(names.length, "item");
+  const multi = names.length > 1 || fm.entries.some((e) => e.dir && e.name === names[0]);
+  if (multi) {
+    setStatus("filesStatus", "Counting what's inside…");
+    let st;
+    try {
+      st = await postJSON("stats", { paths });
+    } catch (err) {
+      setStatus("filesStatus", err.message, "bad");
+      return;
+    }
+    if (st.bytes > 2e9) {
+      setStatus("filesStatus", "");
+      const body = [el("p", {}, `${label} is ${formatSize(st.bytes)} (${plural(st.files, "file")}). It's copied to this computer first, then saved as one zip, so you need about twice that much free space.`)];
+      if (!(await confirmDialog("This is a big download", body, "Download"))) return;
+    }
+  }
+  await working(async () => {
+    try {
+      setStatus("filesStatus", `Copying ${label} from the tablet…`);
+      const job = await postJSON("download/start", { paths });
+      for (;;) {
+        const p = await api("download/progress?id=" + job.id);
+        if (p.ready) break;
+        setStatus("filesStatus", p.files > 1
+          ? `Copying from the tablet… ${p.done} of ${p.files} files`
+          : `Copying ${label} from the tablet…`);
+        await sleep(500);
+      }
+      // The browser fetches it itself and shows its own progress, so a
+      // big zip never sits in this page's memory.
+      const a = el("a", { href: "/download/" + job.id, download: job.name, hidden: true });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setStatus("filesStatus", `Saving ${job.name}. It's in your browser's downloads.`, "good");
+    } catch (err) {
+      setStatus("filesStatus", err.message === "Failed to fetch" ? "The app isn't running." : err.message, "bad");
+    }
+  });
+  renderFiles();
 }
 
 // Splits files into requests of at most 200 files or 256 MB, so a big
@@ -627,7 +891,7 @@ function uploadBatches(files) {
 }
 
 async function uploadFiles(files) {
-  if (!files.length || !supportedNow()) return;
+  if (!files.length || !canWrite()) return;
   const total = files.reduce((n, f) => n + f.size, 0);
   const rel = (f) => f.rel || f.webkitRelativePath || "";
   const top = new Set(files.map((f) => rel(f).split("/")[0]).filter(Boolean));
@@ -653,7 +917,7 @@ async function uploadFiles(files) {
       sent += size;
     }
     flash();
-    setStatus("filesStatus", `Copied ${label} to ${state.path.replace("/sdcard", "Storage").split("/").join(" / ")}.`, "good");
+    setStatus("filesStatus", `Copied ${label} to ${placeName(state.path)}.`, "good");
   } catch (err) {
     setStatus("filesStatus", err.message, "bad");
   } finally {
@@ -684,25 +948,13 @@ async function loadApps() {
 
 const installed = (s) => s === "enabled" || s === "disabled";
 
-// What the switch shows: the app's state once pending changes are applied.
-function desiredOn(app) {
-  const a = state.pending.get(app.id);
-  if (a === "remove" || a === "disable") return false;
-  if (a === "restore" || a === "enable") return true;
-  return app.state === "enabled" || (app.state === "disabled" && app._group === "remove");
-}
+const can = () => !!(state.status && state.status.supported);
+const canRemoveNow = () => can() && !!state.status.canRemove;
+const features = () => (state.status && state.status.features) || {};
 
-function toggle(app) {
-  const on = desiredOn(app);
-  state.pending.delete(app.id);
-  if (app._group === "remove") {
-    if (on && installed(app.state)) state.pending.set(app.id, "remove");
-    if (!on && app.state === "removed") state.pending.set(app.id, "restore");
-  } else if (app._group === "disable") {
-    if (on && app.state === "enabled") state.pending.set(app.id, "disable");
-    if (!on && app.state === "disabled") state.pending.set(app.id, "enable");
-    if (!on && app.state === "removed") state.pending.set(app.id, "restore");
-  }
+// Queues or unqueues one change. Pressing it again undoes it.
+function setPending(id, action, on) {
+  if (on) state.pending.set(id, action); else state.pending.delete(id);
   render();
 }
 
@@ -713,88 +965,181 @@ const pendingText = {
   enable: "Will be turned on",
 };
 
+const stateText = { enabled: "Installed", disabled: "Turned off", removed: "Removed", missing: "Not on this firmware" };
+
+// A checkbox like "Remove" or "Turn off". Ticked means the change is queued.
+function pickBox(app, action, label) {
+  const box = el("input", {
+    type: "checkbox",
+    checked: state.pending.get(app.id) === action,
+    disabled: !canRemoveNow(),
+    onchange: (e) => setPending(app.id, action, e.target.checked),
+  });
+  return el("label", { class: "pick" + (app._group === "unreviewed" ? " danger" : "") }, box, label);
+}
+
+// A one-tap "Bring back" or "Turn on" that turns into Undo once queued.
+function backButton(app, action, label) {
+  const queued = state.pending.get(app.id) === action;
+  return el("button", {
+    type: "button",
+    class: "text-button",
+    disabled: !can(),
+    onclick: () => setPending(app.id, action, !queued),
+  }, queued ? "Undo" : label);
+}
+
 function appRow(app) {
-  const supported = state.status && state.status.supported;
   const pending = state.pending.get(app.id);
-  const lines = [
-    el("span", { class: "row-name" }, app.name),
-    el("span", { class: "row-why" }, app.why),
-    el("span", { class: "row-id" }, app.id),
-  ];
+  const lines = [el("span", { class: "row-name" }, app.name,
+    app._group === "unreviewed" ? el("span", { class: "tag-unreviewed" }, "Not reviewed") : null)];
+  if (app._group !== "unreviewed") lines.push(el("span", { class: "row-why" }, app.why));
+  if (app.name !== app.id) lines.push(el("span", { class: "row-id" }, app.id));
   if (pending) lines.push(el("span", { class: "row-pending" }, pendingText[pending]));
   const text = el("div", { class: "row-text" }, ...lines);
+  const act = (...kids) => el("div", { class: "row-act" }, el("span", { class: "row-state" }, stateText[app.state] || app.state), ...kids);
 
   if (app.state === "missing") {
-    return el("li", { class: "row missing" }, text, el("span", { class: "lock" }, "Not on this firmware"));
+    return el("li", { class: "row missing" }, text, act());
   }
 
   if (app._group === "protected") {
     const problem = app.state === "removed" || app.state === "disabled";
-    if (!problem) return el("li", { class: "row locked" }, text, el("span", { class: "lock" }, "Kept"));
-    const action = app.state === "removed" ? "restore" : "enable";
-    const queued = state.pending.has(app.id);
-    const btn = el("button", {
-      type: "button",
-      class: "text-button",
-      disabled: !supported,
-      onclick: () => {
-        if (queued) state.pending.delete(app.id); else state.pending.set(app.id, action);
-        render();
-      },
-    }, queued ? "Undo" : "Bring back");
-    return el("li", { class: "row problem" }, text, btn);
+    if (!problem) return el("li", { class: "row locked" }, text, act());
+    return el("li", { class: "row problem" }, text,
+      act(backButton(app, app.state === "removed" ? "restore" : "enable", app.state === "removed" ? "Bring back" : "Turn on")));
   }
 
-  const on = desiredOn(app);
-  const sw = el("button", {
-    type: "button",
-    class: "switch",
-    role: "switch",
-    "aria-checked": String(on),
-    "aria-label": `${app.name} ${app._group === "disable" ? "turned on" : "installed"}`,
-    disabled: !supported,
-    onclick: () => toggle(app),
-  });
-  return el("li", { class: "row" }, text, sw);
+  if (app.state === "removed") {
+    return el("li", { class: "row" }, text, act(backButton(app, "restore", "Bring back")));
+  }
+  if (app._group === "disable") {
+    if (app.state === "disabled") return el("li", { class: "row" }, text, act(backButton(app, "enable", "Turn on")));
+    return el("li", { class: "row" }, text, act(pickBox(app, "disable", "Turn off")));
+  }
+  const label = app._group === "unreviewed" ? "Remove anyway" : "Remove";
+  return el("li", { class: "row" }, text, act(pickBox(app, "remove", label)));
+}
+
+const countOf = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// The card at the top of Debloat: what can go, in one sentence, and one tap.
+function renderSummary(remove, disable, unrev) {
+  const st = state.status || {};
+  const canGo = remove.filter((a) => installed(a.state));
+  const canOff = disable.filter((a) => a.state === "enabled");
+  const gone = remove.filter((a) => a.state === "removed");
+  let title, text;
+  if (!st.canRemove) {
+    title = `Android ${st.android || ""} can't remove apps without root.`;
+    text = "You can still look through the lists, install apps and manage files.";
+  } else if (canGo.length || canOff.length) {
+    const parts = [];
+    if (canGo.length) parts.push(`${countOf(canGo.length, "app", "apps")} can be removed`);
+    if (canOff.length) parts.push(`${canOff.length} can be turned off`);
+    title = parts.join(" · ") + ".";
+    text = st.known
+      ? "Everything here was checked on a real tablet. Nothing you use is touched, and every app can be brought back."
+      : "These are standard Android extras that are safe on any tablet. This tablet isn't reviewed yet, so its own apps are under Unreviewed.";
+  } else {
+    title = gone.length ? `All ${countOf(gone.length, "safe app is", "safe apps are")} already removed.` : "Nothing to remove on this tablet.";
+    text = st.known ? "The tablet is already clean." : "This tablet isn't reviewed yet, so only standard Android extras are offered. Its own apps are under Unreviewed.";
+  }
+  if (st.strict) text += " This is Android " + st.android + ": removing unreviewed apps needs extra confirmation, because bringing them back may need a factory reset.";
+  $("summaryTitle").textContent = title;
+  $("summaryText").textContent = text;
+  const btn = $("summaryRemove");
+  btn.hidden = !st.canRemove || canGo.length === 0;
+  btn.disabled = !canRemoveNow() || state.busy;
+  btn.textContent = `Review and remove ${canGo.length}`;
+  $("chooseApps").textContent = state.choose ? "Hide the lists" : "Choose apps";
+  $("chooseApps").setAttribute("aria-expanded", String(state.choose));
+  if (unrev.length && !st.known) $("chooseApps").textContent = state.choose ? "Hide the lists" : "Choose apps and see unreviewed";
+}
+
+// Warnings above every tab, each with its fix.
+function renderBanners() {
+  const box = $("banners");
+  const st = state.status || {};
+  const connected = st.state === "device" && st.adb;
+  const items = [];
+  if (connected && st.supported && !st.known) {
+    items.push(el("div", { class: "banner" },
+      el("p", {}, el("strong", {}, "This tablet isn't reviewed yet. "), "Only standard Android extras can be removed without warnings. Apps and Files work as usual."),
+      el("button", { type: "button", class: "text-button", onclick: () => goView("tablet") }, "Help add this tablet")));
+  }
+  if (connected && st.supported && st.canRemove === false) {
+    items.push(el("div", { class: "banner" },
+      el("p", {}, el("strong", {}, `Android ${st.android} can't remove apps without root. `), "You can still install apps and manage files.")));
+  }
+  // Sleep screen health: on Onyx firmware the apps it needs must be on.
+  const broken = sleepProblems();
+  if (connected && broken.length) {
+    items.push(el("div", { class: "banner warn" },
+      el("p", {}, el("strong", {}, "The sleep screen won't work. "), `${broken.map((a) => a.name).join(" and ")} ${broken.length === 1 ? "was" : "were"} removed or turned off.`),
+      el("button", { type: "button", class: "outline-button small", disabled: !can() || state.busy, onclick: () => bringBack(broken) }, "Bring it back")));
+  }
+  box.replaceChildren(...items);
+  box.hidden = items.length === 0;
+}
+
+const sleepNeeds = ["com.onyx", "com.onyx.android.ksync", "com.onyx.screenmanager", "com.android.providers.media"];
+
+function sleepProblems() {
+  if (!state.apps || !features().sleepCheck) return [];
+  return state.apps.protected.filter((a) => sleepNeeds.includes(a.id) && (a.state === "removed" || a.state === "disabled"));
+}
+
+async function bringBack(apps) {
+  const changes = apps.map((a) => ({ id: a.id, action: a.state === "removed" ? "restore" : "enable" }));
+  const body = [el("p", {}, "Turns these on again:"), el("ul", {}, apps.map((a) => el("li", {}, a.name)))];
+  if (!(await confirmDialog("Bring them back?", body, "Bring back", { note: "Your current app list is saved as a backup first." }))) return;
+  await apply(() => postJSON("apply", { changes }));
 }
 
 function render() {
   if (!state.apps) return;
-  const tag = (list, group) => list.map((a) => ({ ...a, _group: group }));
+  const tag = (list, group) => (list || []).map((a) => ({ ...a, _group: group }));
   const remove = tag(state.apps.remove, "remove");
   const disable = tag(state.apps.disable, "disable");
   const keep = tag(state.apps.protected, "protected");
+  const unrev = tag(state.apps.unreviewed, "unreviewed");
+  const google = tag(state.apps.google, "google");
 
-  $("removeList").replaceChildren(...remove.map(appRow));
+  renderSummary(remove, disable, unrev);
+  show("choose", state.choose);
+  $("removeList").replaceChildren(...(remove.length ? remove.map(appRow) : [el("li", { class: "row empty" }, "Nothing on this list for this tablet.")]));
   $("disableList").replaceChildren(...disable.map(appRow));
+  show("disableGroup", disable.length > 0);
   $("protectedList").replaceChildren(...keep.map(appRow));
-  const google = tag(state.apps.google || [], "google");
+  const keptProblems = keep.filter((a) => a.state === "removed" || a.state === "disabled").length;
+  $("keptTitle").textContent = `${countOf(keep.length, "app is", "apps are")} always kept. Why?` + (keptProblems ? ` (${keptProblems} need${keptProblems === 1 ? "s" : ""} bringing back)` : "");
+  if (keptProblems) $("keptGroup").open = true;
+  $("unrevList").replaceChildren(...unrev.map(appRow));
+  $("unrevTitle").textContent = `Unreviewed apps (${unrev.length})`;
+  show("unrevGroup", unrev.length > 0);
   renderGoogle(google);
+  renderBanners();
 
-  // Sleep screen health: the apps it needs must be enabled. Only Onyx
-  // firmware works this way; other tablets skip the check.
-  const onyx = !!(state.status && state.status.onyxExtras);
-  const needed = ["com.onyx", "com.onyx.android.ksync", "com.onyx.screenmanager", "com.android.providers.media"];
-  const broken = keep.filter((a) => needed.includes(a.id) && (a.state === "removed" || a.state === "disabled"));
-  const status = $("sleepStatus");
-  status.hidden = !onyx;
-  status.classList.toggle("bad", broken.length > 0);
-  status.textContent = broken.length
-    ? `Sleep screen: needs ${broken.map((a) => a.name).join(" and ")}. Bring it back under Always kept.`
-    : "Sleep screen: ready";
+  const sleep = $("sleepStatus");
+  sleep.hidden = !features().sleepCheck;
+  const broken = sleepProblems();
+  sleep.classList.toggle("bad", broken.length > 0);
+  sleep.textContent = broken.length ? "Sleep screen: not working. See the warning at the top." : "Sleep screen: ready";
 
-  if (onyx) renderPlay(google);
+  if (features().playStore) renderPlay(google);
   else $("playStatus").hidden = true;
 
-  const supported = state.status && state.status.supported;
-  const removable = remove.filter((a) => installed(a.state) && state.pending.get(a.id) !== "remove");
-  $("removeAll").disabled = !supported || removable.length === 0;
+  const removable = remove.filter((a) => installed(a.state));
+  $("removeAll").disabled = !canRemoveNow() || removable.length === 0;
+  $("removeAll").textContent = removable.length && removable.every((a) => state.pending.get(a.id) === "remove") ? "Untick all" : "Tick all";
 
   const n = state.pending.size;
-  $("review").disabled = n === 0 || !supported;
+  $("review").disabled = n === 0 || !can();
   $("review").textContent = n === 0 ? "Review changes" : `Review ${n} change${n === 1 ? "" : "s"}`;
   show("discard", n > 0);
-  $("restoreAll").disabled = !supported;
+  $("restoreAll").disabled = !can();
+  showView(true);
 }
 
 // Google Play: Boox ships it turned off. Offer to turn it on only when it isn't.
@@ -890,7 +1235,7 @@ function renderGoogle(google) {
   $("degoogle").disabled = !supported || !anyOn || state.busy;
   $("googleBack").hidden = !coreGone;
   $("googleBack").disabled = !supported || state.busy;
-  $("googleGroup").hidden = google.length === 0;
+  $("googleGroup").hidden = google.length === 0 || !features().deGoogle;
 }
 
 // The three alternatives that work without Google on this tablet.
@@ -929,7 +1274,7 @@ $("googleBack").addEventListener("click", async () => {
   const storeMissing = byId["com.android.vending"] === "missing";
   const toTurnOn = google.filter((a) => a.core && (a.state === "removed" || a.state === "disabled"));
   const storeStep = el("p", {}, "The Play Store was removed with its files, so install it again afterwards with ",
-    el("strong", {}, "Install Play Store"), " in the left panel.");
+    el("strong", {}, "Install Play Store"), " in the Tablet tab.");
   if (!toTurnOn.length) {
     // Only the Play Store is missing: that's the APK step.
     showResult([storeStep]);
@@ -958,9 +1303,25 @@ $("enablePlay").addEventListener("click", async () => {
 });
 
 $("removeAll").addEventListener("click", () => {
+  const removable = state.apps.remove.filter((a) => installed(a.state));
+  const all = removable.every((a) => state.pending.get(a.id) === "remove");
+  for (const a of removable) {
+    if (all) state.pending.delete(a.id); else state.pending.set(a.id, "remove");
+  }
+  render();
+});
+
+// One tap: queue every reviewed app that can go, then the usual review.
+$("summaryRemove").addEventListener("click", () => {
   for (const a of state.apps.remove) {
     if (installed(a.state)) state.pending.set(a.id, "remove");
   }
+  render();
+  reviewChanges();
+});
+
+$("chooseApps").addEventListener("click", () => {
+  state.choose = !state.choose;
   render();
 });
 
@@ -990,7 +1351,8 @@ const groupTitles = {
 
 // countdown: the OK button stays off for this many seconds, counting down,
 // so a serious change can't be confirmed by reflex. Cancel always works.
-function confirmDialog(title, body, okText, { cancelText = "Cancel", note = "", countdown = 0 } = {}) {
+// gate(okButton): lets the caller keep OK off until something is ticked.
+function confirmDialog(title, body, okText, { cancelText = "Cancel", note = "", countdown = 0, gate = null } = {}) {
   $("dialogTitle").textContent = title;
   $("dialogBody").replaceChildren(...body);
   const ok = $("dialogOk");
@@ -1018,6 +1380,7 @@ function confirmDialog(title, body, okText, { cancelText = "Cancel", note = "", 
       }
     }, 1000);
   }
+  if (gate) gate(ok);
   return new Promise((resolve) => {
     dialog.addEventListener("close", () => {
       clearInterval(timer);
@@ -1031,21 +1394,60 @@ function confirmDialog(title, body, okText, { cancelText = "Cancel", note = "", 
   });
 }
 
-$("review").addEventListener("click", async () => {
+function isUnreviewed(id) {
+  return !!(state.apps && (state.apps.unreviewed || []).some((a) => a.id === id));
+}
+
+async function reviewChanges() {
   const byAction = {};
-  for (const [id, action] of state.pending) (byAction[action] ||= []).push(id);
+  const risky = [];
+  for (const [id, action] of state.pending) {
+    if (action === "remove" && isUnreviewed(id)) risky.push(id);
+    else (byAction[action] ||= []).push(id);
+  }
   const body = Object.entries(byAction).map(([action, ids]) =>
     el("div", {},
       el("h3", {}, `${groupTitles[action]} (${ids.length})`),
       el("ul", {}, ids.map((id) => el("li", {}, nameOf(id))))));
+  const strict = !!(state.status && state.status.strict);
+  const ack = el("input", { type: "checkbox" });
+  const typed = el("input", { type: "text", class: "confirm-input", autocomplete: "off", spellcheck: "false", "aria-label": "Type REMOVE" });
+  if (risky.length) {
+    const warn = [
+      el("h3", { class: "dialog-warn" }, `Not reviewed for this tablet (${risky.length})`),
+      el("ul", {}, risky.map((id) => el("li", {}, id))),
+      el("p", { class: "dialog-warn" }, "Nobody has checked these on this tablet. Removing the wrong one can break features, like the sleep screen, Wi-Fi or the library."),
+    ];
+    if (strict) warn.push(el("p", { class: "dialog-warn" }, el("strong", {}, `This is Android ${state.status.android}. `), "Bringing these back may need a factory reset."));
+    warn.push(el("label", { class: "check ack" }, ack, el("span", {}, "I understand this may break features on my tablet")));
+    if (strict) warn.push(el("label", { class: "confirm-label" }, "Type ", el("strong", {}, "REMOVE"), " to confirm ", typed));
+    body.push(el("div", { class: "risky" }, ...warn));
+  }
+  const ready = () => !risky.length || (ack.checked && (!strict || typed.value.trim() === "REMOVE"));
   const note = "Your current app list is saved as a backup first.";
-  if (!(await confirmDialog("Review changes", body, "Apply to tablet", { note }))) return;
+  const ok = await confirmDialog("Review changes", body, "Apply to tablet", {
+    note,
+    gate: (btn) => {
+      const update = () => { btn.disabled = !ready(); };
+      ack.addEventListener("change", update);
+      typed.addEventListener("input", update);
+      update();
+    },
+  });
+  if (!ok || !ready()) return;
   const changes = [...state.pending].map(([id, action]) => ({ id, action }));
-  await apply(() => postJSON("apply", { changes }));
-});
+  const payload = { changes };
+  if (risky.length) {
+    payload.acknowledgedUnreviewed = true;
+    if (strict) payload.confirm = typed.value.trim();
+  }
+  await apply(() => postJSON("apply", payload));
+}
+
+$("review").addEventListener("click", reviewChanges);
 
 $("restoreAll").addEventListener("click", async () => {
-  const body = [el("p", {}, "Every app this tool can remove comes back, and NFC is turned on again. Anything you changed by hand stays as it is.")];
+  const body = [el("p", {}, "Every app this tool removed or turned off comes back, including unreviewed apps it removed. Google stays as it is: use Bring Google back for that. Anything you changed by hand stays as it is.")];
   const note = "Your current app list is saved as a backup first.";
   if (!(await confirmDialog("Restore all apps?", body, "Restore all apps", { note }))) return;
   await apply(() => postJSON("restore-all"));
@@ -1080,7 +1482,7 @@ async function askToRestart() {
 }
 
 function setBusy(on, text) {
-  for (const id of ["review", "restoreAll", "removeAll", "discard", "enablePlay", "degoogle", "googleBack"]) $(id).disabled = on;
+  for (const id of ["review", "restoreAll", "removeAll", "discard", "enablePlay", "degoogle", "googleBack", "summaryRemove"]) $(id).disabled = on;
   if (on) $("review").textContent = text;
   document.body.style.cursor = on ? "progress" : "";
 }
@@ -1241,6 +1643,48 @@ $("wifiBtn").addEventListener("click", async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Help add this tablet
+// ---------------------------------------------------------------------------
+
+$("collectTablet").addEventListener("click", async () => {
+  const btn = $("collectTablet");
+  const out = $("addOut");
+  btn.disabled = true;
+  btn.textContent = "Collecting…";
+  try {
+    const res = await api("tablet-report");
+    const n = (res.report.draft.unreviewed || []).length;
+    const note = el("p", { class: "copy-note", role: "status" });
+    const copy = el("button", {
+      type: "button",
+      class: "button",
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(res.text);
+          note.textContent = "Copied.";
+        } catch (_) {
+          note.textContent = "Couldn't copy. Select the text above and copy it.";
+        }
+      },
+    }, "Copy details");
+    out.replaceChildren(
+      el("p", {}, `A draft list for this tablet, with ${countOf(n, "firmware app", "firmware apps")} to review. No serial number, MAC address or accounts are in it.`),
+      el("pre", { tabindex: "0" }, res.text),
+      el("div", { class: "card-actions" }, copy,
+        el("a", { class: "outline-button", href: res.issue, target: "_blank", rel: "noopener noreferrer" }, "Open a GitHub issue")),
+      note,
+      el("p", { class: "row-why" }, "On GitHub, paste the details into the issue and say which apps you've removed without problems. Only the model and Android version are in the issue link."));
+    out.hidden = false;
+  } catch (err) {
+    out.replaceChildren(el("p", { class: "bad" }, err.message));
+    out.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Collect again";
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Sleep picture
 // ---------------------------------------------------------------------------
 
@@ -1256,10 +1700,12 @@ function choosePicture(file) {
   img.onload = () => {
     const w = img.naturalWidth, h = img.naturalHeight;
     const mb = (file.size / 1e6).toFixed(1);
-    const exact = w === 758 && h === 1024;
+    const pic = features().sleepPicture || { width: 758, height: 1024 };
+    const size = `${pic.width} × ${pic.height}`;
+    const exact = w === pic.width && h === pic.height;
     let text = `${file.name}, ${w} × ${h}, ${mb} MB.`;
-    if (!exact && $("fit").checked) text += " It will be resized to 758 × 1024.";
-    if (!exact && !$("fit").checked) text += " The best size is 758 × 1024.";
+    if (!exact && $("fit").checked) text += ` It will be resized to ${size}.`;
+    if (!exact && !$("fit").checked) text += ` The best size is ${size}.`;
     setPictureInfo(text, !$("fit").checked && file.size > 10e6);
   };
   img.src = url;

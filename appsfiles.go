@@ -8,7 +8,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -32,6 +31,8 @@ type recApp struct {
 	Source    string   `json:"source"`
 	URL       string   `json:"url"`
 	Installed bool     `json:"installed"`
+	Plugin    bool     `json:"plugin,omitempty"` // a KOReader plugin, not an APK: no package ids
+	Mine      bool     `json:"mine,omitempty"`   // made by this app's author
 }
 
 type recGroup struct {
@@ -253,22 +254,43 @@ func (s *Server) handleUninstall(w http.ResponseWriter, r *http.Request) {
 
 const storageRoot = "/sdcard"
 
-// cleanPath keeps every file action inside the tablet's shared storage.
+// An SD card is mounted at /storage/<volume id>, for example
+// /storage/4A0A-0BED.
+var cardRootRe = regexp.MustCompile(`^/storage/[0-9A-F]{4}-[0-9A-F]{4}$`)
+
+// rootOf returns the storage a path is in: /sdcard or an SD card's root.
+// It returns "" for anywhere else.
+func rootOf(p string) string {
+	if p == storageRoot || strings.HasPrefix(p, storageRoot+"/") {
+		return storageRoot
+	}
+	parts := strings.SplitN(p, "/", 4) // "", "storage", "4A0A-0BED", rest
+	if len(parts) >= 3 {
+		if root := "/" + parts[1] + "/" + parts[2]; cardRootRe.MatchString(root) {
+			return root
+		}
+	}
+	return ""
+}
+
+// cleanPath keeps every file action inside the tablet's shared storage or
+// an SD card.
 func cleanPath(p string) (string, error) {
 	if strings.ContainsAny(p, "\x00\n\r") {
 		return "", errors.New("That path has characters the tablet can't use.")
 	}
 	c := path.Clean("/" + strings.TrimSpace(p))
-	if c != storageRoot && !strings.HasPrefix(c, storageRoot+"/") {
-		return "", errors.New("Only files in the tablet's storage (/sdcard) can be used.")
+	if rootOf(c) == "" {
+		return "", errors.New("Only files in the tablet's storage or on its SD card can be used.")
 	}
 	return c, nil
 }
 
-// canDelete refuses the storage root and the Android folder, where apps keep
-// their data.
+// canDelete refuses a storage root and its Android folder, where apps keep
+// their data. Renaming follows the same rule.
 func canDelete(p string) bool {
-	return p != storageRoot && p != storageRoot+"/Android" && !strings.HasPrefix(p, storageRoot+"/Android/")
+	root := rootOf(p)
+	return root != "" && p != root && p != root+"/Android" && !strings.HasPrefix(p, root+"/Android/")
 }
 
 // quote makes a value safe to pass through the tablet's shell.
@@ -365,45 +387,6 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"path": p, "entries": parseLs(out)})
 }
 
-func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
-	p, err := cleanPath(r.URL.Query().Get("path"))
-	if err != nil || p == storageRoot {
-		writeErr(w, http.StatusBadRequest, "Choose a file to download.")
-		return
-	}
-	tmpDir, err := os.MkdirTemp("", "boox-pull-*")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	defer os.RemoveAll(tmpDir)
-	local := filepath.Join(tmpDir, "file")
-
-	s.mu.Lock()
-	dev, ok := s.readyDevice(w, false)
-	if !ok {
-		s.mu.Unlock()
-		return
-	}
-	err = s.be.Pull(dev.Serial, p, local)
-	s.mu.Unlock()
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "Couldn't copy the file from the tablet: "+oneLine(err.Error(), 200))
-		return
-	}
-	f, err := os.Open(local)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	defer f.Close()
-	name := path.Base(p)
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
-	w.Header().Set("Cache-Control", "no-store")
-	io.Copy(w, f)
-}
-
 const maxUploadBytes = 2 << 30
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
@@ -475,45 +458,6 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		done = append(done, f.name)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "files": done})
-}
-
-func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Path string `json:"path"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad request")
-		return
-	}
-	p, err := cleanPath(body.Path)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if !canDelete(p) {
-		writeErr(w, http.StatusBadRequest, "This tool doesn't delete the storage folder itself or anything in the Android folder, where apps keep their data.")
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	dev, ok := s.readyDevice(w, true)
-	if !ok {
-		return
-	}
-	// Files, and folders only when they're empty: nothing is deleted in bulk.
-	cmd := "if [ -d " + quote(p) + " ]; then rmdir -- " + quote(p) + "; else rm -- " + quote(p) + "; fi && echo deleted"
-	out, err := s.be.Shell(dev.Serial, cmd)
-	if !strings.Contains(out, "deleted") {
-		msg := oneLine(strings.TrimSpace(out+" "+errText(err)), 200)
-		if strings.Contains(strings.ToLower(msg), "not empty") {
-			msg = "That folder isn't empty. Delete the files in it first."
-		} else {
-			msg = "Couldn't delete it: " + msg
-		}
-		writeErr(w, http.StatusBadGateway, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // ---------------------------------------------------------------------------

@@ -75,10 +75,13 @@ func (s *Server) handleDegoogle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dev, ok := s.readyDevice(w, true)
-	if !ok || !s.onyxOnly(w, dev.Serial) {
+	if !ok {
 		return
 	}
-	cat := s.catalogOf(dev.Serial)
+	cat, _, ok := s.catalogOrErr(w, dev.Serial)
+	if !ok || !needFeature(w, cat, cat.Features.DeGoogle) {
+		return
+	}
 	states, err := readStates(s.be, dev.Serial, cat)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
