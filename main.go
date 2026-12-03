@@ -1,3 +1,5 @@
+//go:build !js
+
 // boox-debloat: a small local app for safely debloating the Onyx Boox
 // C69 M Star while keeping the sleep screen working.
 package main
@@ -14,7 +16,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
-	"strings"
 	"time"
 )
 
@@ -46,18 +47,11 @@ func main() {
 
 	var be Backend
 	if *demo {
-		t, ok := demoTabletFor(*demoKind)
-		if !ok {
+		var ok bool
+		if be, ok = demoBackendFor(cats, *demoKind); !ok {
 			fmt.Fprintln(os.Stderr, "Unknown -demo-tablet. Use c69, x6, unknown or android6.")
 			os.Exit(2)
 		}
-		var c *Catalog
-		for _, x := range cats {
-			if strings.EqualFold(x.Match.Model[0], t.Model) {
-				c = x
-			}
-		}
-		be = newDemoTablet(t, c)
 	} else {
 		be = &adbBackend{path: findAdb()}
 		if !be.Available() {
@@ -151,15 +145,4 @@ func openBrowser(url string) {
 		cmd = exec.Command("xdg-open", url)
 	}
 	_ = cmd.Start()
-}
-
-func osName() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "mac"
-	case "windows":
-		return "windows"
-	default:
-		return "linux"
-	}
 }

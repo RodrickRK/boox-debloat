@@ -73,6 +73,8 @@ p { margin: 0; }
   font-size: var(--s-1);
   font-weight: 700;
 }
+.demo .text-button { color: var(--paper-light); font-size: var(--s-1); padding: 2px 4px; }
+.demo select { font: inherit; font-weight: 400; margin: 0 4px; }
 
 /* ---------- Top bar: the tablet, the tabs, help ---------- */
 .topbar {
