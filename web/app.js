@@ -88,11 +88,24 @@ const installCommand = {
 
 // The steps to turn on USB debugging on the C69 M Star.
 function usbDebugSteps() {
-  return el("ol", { class: "steps" },
-    el("li", {}, "On the tablet, open ", el("strong", {}, "Apps"), ", tap the menu at the top right, then ", el("strong", {}, "App management"), "."),
-    el("li", {}, "Turn on ", el("strong", {}, "USB Debug Mode"), "."),
-    el("li", {}, "Connect the tablet with a USB cable that carries data."),
-    el("li", {}, "Tap ", el("strong", {}, "Allow"), " when the tablet asks to allow USB debugging, and tick ", el("strong", {}, "Always allow from this computer"), "."));
+  return el("div", {},
+    el("ol", { class: "steps" },
+      el("li", {}, "On the tablet, open ", el("strong", {}, "Apps"), ", tap the menu at the top right, then ", el("strong", {}, "App management"), "."),
+      el("li", {}, "Turn on ", el("strong", {}, "USB Debug Mode"), "."),
+      el("li", {}, "Connect the tablet with a USB cable that carries data."),
+      el("li", {}, "Tap ", el("strong", {}, "Allow"), " when the tablet asks to allow USB debugging, and tick ", el("strong", {}, "Always allow from this computer"), ".")),
+    x6DebugSteps());
+}
+
+// The same on the Boyue X6, which hides USB debugging under About device.
+function x6DebugSteps() {
+  return el("details", { class: "wifi-how" },
+    el("summary", {}, "On an X6 (Boyue)"),
+    el("ol", { class: "steps" },
+      el("li", {}, "Open ", el("strong", {}, "Settings"), " and tap the round arrow beside the device details at the top. This opens ", el("strong", {}, "About device"), "."),
+      el("li", {}, "Tap ", el("strong", {}, "Build number"), " seven times, until it says Developer options is on."),
+      el("li", {}, "Open ", el("strong", {}, "Developer options"), " near the bottom of the same list and turn on ", el("strong", {}, "USB debugging"), "."),
+      el("li", {}, "Connect the X6 and tap ", el("strong", {}, "OK"), " when it asks to allow USB debugging, ticking ", el("strong", {}, "Always allow from this computer"), ".")));
 }
 
 // Shown when adb is missing: download it from Google with one click, or
@@ -203,15 +216,18 @@ function renderDevice(status) {
     return;
   }
   show("restartBox", true);
-  show("wifiBtn", !status.wifi && !status.demo);
+  // Wireless debugging needs Android 11 or later; the X6 has Android 8.1.
+  show("wifiBtn", !status.wifi && !status.demo && parseFloat(status.android) >= 11);
   show("views", true);
-  $("deviceName").textContent = status.model === "C69_M_STAR" ? "C69 M Star" : status.model || "Android device";
+  $("deviceName").textContent = status.name || status.model || "Android device";
   const fw = (status.firmware.match(/(\d+\.\d+\.\d+)/) || [])[1] || status.firmware;
   const meta = $("deviceMeta");
   meta.textContent = `Firmware ${fw}, Android ${status.android}`;
   meta.title = status.firmware; // full build name on hover
   show("deviceMeta", true);
-  show("pictureForm", status.supported);
+  // The sleep picture is set the Onyx way, so it's only offered on Onyx firmware.
+  show("pictureForm", status.supported && status.onyxExtras);
+  show("screenHint", !!status.onyxExtras && !state.picture);
 }
 
 // The line under the tablet's name: a dot, what's happening, and Refresh.
@@ -284,7 +300,7 @@ async function refreshStatus() {
   show("unsupported", !status.supported);
   if (!status.supported) {
     $("unsupported").textContent =
-      `This tool is made for the C69 M Star. This device reports "${status.model}", so changes are turned off.`;
+      `This tool is made for the ${status.expected}. This device reports "${status.model}", so changes are turned off.`;
   }
   const fresh = !was || was.state !== "device" || was.serial !== status.serial;
   if (fresh || !state.apps) await loadApps();
@@ -755,17 +771,20 @@ function render() {
   const google = tag(state.apps.google || [], "google");
   renderGoogle(google);
 
-  // Sleep screen health: the apps it needs must be enabled.
+  // Sleep screen health: the apps it needs must be enabled. Only Onyx
+  // firmware works this way; other tablets skip the check.
+  const onyx = !!(state.status && state.status.onyxExtras);
   const needed = ["com.onyx", "com.onyx.android.ksync", "com.onyx.screenmanager", "com.android.providers.media"];
   const broken = keep.filter((a) => needed.includes(a.id) && (a.state === "removed" || a.state === "disabled"));
   const status = $("sleepStatus");
-  status.hidden = false;
+  status.hidden = !onyx;
   status.classList.toggle("bad", broken.length > 0);
   status.textContent = broken.length
     ? `Sleep screen: needs ${broken.map((a) => a.name).join(" and ")}. Bring it back under Always kept.`
     : "Sleep screen: ready";
 
-  renderPlay(google);
+  if (onyx) renderPlay(google);
+  else $("playStatus").hidden = true;
 
   const supported = state.status && state.status.supported;
   const removable = remove.filter((a) => installed(a.state) && state.pending.get(a.id) !== "remove");

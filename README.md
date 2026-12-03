@@ -17,6 +17,16 @@ It runs on your computer, opens in your browser, and talks to the tablet over US
 
 Apps are removed with `pm uninstall --user 0`, which only hides them from your user. Nothing is deleted from the tablet, and every app can be switched back on.
 
+## Also works on the Boyue X6
+
+The **X6** (a 6" Boyue-built e-reader with Android 8.1, also sold in school editions) is supported too. The tool recognises it by its model and uses its own list, [`apps_x6.json`](apps_x6.json), checked on a real X6 with firmware Read-V3.1.0:
+
+- **Removes 13 apps**: factory test tools, the education build's school and survey apps, print services, wallpaper helpers the X6's home screen doesn't use, and other Android extras.
+- **Turns off 4 apps if you want**: Gallery, Music, the old built-in browser and Google Text-to-speech.
+- **Always keeps** Boyue's reader and home screen, its file manager, and the Settings and status bar that hold Boyue's sleep-picture and A2 refresh controls.
+
+The Onyx-only parts (sleep picture, De-Google and the Google Play switch) are turned off on the X6. Wi-Fi connecting needs Android 11, so the X6 connects over USB. To turn on USB debugging on the X6, open **Settings**, tap the round arrow beside the device details to open **About device**, tap **Build number** seven times, then turn on **USB debugging** in **Developer options**.
+
 ## What you need
 
 - A **Mac**, a **Windows PC** or a **Linux PC**.

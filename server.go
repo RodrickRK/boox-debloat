@@ -29,7 +29,7 @@ var webFiles embed.FS
 // Server serves the page and a small JSON API. It only listens on
 // 127.0.0.1, and every API call must carry the secret token from the URL.
 type Server struct {
-	cat        *Catalog
+	cats       []*Catalog // one per supported tablet; the first is the default
 	be         Backend
 	token      string
 	host       string // 127.0.0.1:port, checked against the Host header
@@ -130,6 +130,8 @@ type statusResp struct {
 	Android    string `json:"android,omitempty"`
 	Supported  bool   `json:"supported"`
 	Expected   string `json:"expected"`
+	Name       string `json:"name,omitempty"`       // the page's name for a supported tablet
+	OnyxExtras bool   `json:"onyxExtras,omitempty"` // Onyx-only features apply
 	Demo       bool   `json:"demo"`
 	Version    string `json:"version"`
 	OS         string `json:"os"`
@@ -185,7 +187,7 @@ func (s *Server) prop(serial, name string) string {
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	resp := statusResp{Adb: s.be.Available(), Expected: s.cat.Model, Demo: s.demo, Version: s.version, OS: osName()}
+	resp := statusResp{Adb: s.be.Available(), Expected: supportedNames(s.cats), Demo: s.demo, Version: s.version, OS: osName()}
 	if !resp.Adb {
 		resp.State = "none"
 		resp.CanInstall = canDownloadAdb()
@@ -208,7 +210,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	resp.Model = s.prop(dev.Serial, "ro.product.model")
 	resp.Firmware = s.prop(dev.Serial, "ro.build.display.id")
 	resp.Android = s.prop(dev.Serial, "ro.build.version.release")
-	resp.Supported = resp.Model == s.cat.Model
+	if c := catalogFor(s.cats, resp.Model); c != nil {
+		resp.Supported, resp.Name, resp.OnyxExtras = true, c.Name, c.OnyxExtras
+	}
 	s.noteConn(resp)
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -254,12 +258,31 @@ func (s *Server) readyDevice(w http.ResponseWriter, write bool) (DeviceEntry, bo
 		return dev, false
 	}
 	if write {
-		if model := s.prop(dev.Serial, "ro.product.model"); model != s.cat.Model {
-			writeErr(w, http.StatusConflict, fmt.Sprintf("This tool only changes the %s. This device is %q.", s.cat.Model, model))
+		if model := s.prop(dev.Serial, "ro.product.model"); catalogFor(s.cats, model) == nil {
+			writeErr(w, http.StatusConflict, fmt.Sprintf("This tool only changes the %s. This device is %q.", supportedNames(s.cats), model))
 			return dev, false
 		}
 	}
 	return dev, true
+}
+
+// catalogOf returns the app list for the connected tablet. An unsupported
+// device gets the default list, which the page shows read-only.
+func (s *Server) catalogOf(serial string) *Catalog {
+	if c := catalogFor(s.cats, s.prop(serial, "ro.product.model")); c != nil {
+		return c
+	}
+	return s.cats[0]
+}
+
+// onyxOnly refuses features that only work on Onyx firmware, like the
+// sleep picture and the Google Play switch. Caller holds s.mu.
+func (s *Server) onyxOnly(w http.ResponseWriter, serial string) bool {
+	if c := s.catalogOf(serial); !c.OnyxExtras {
+		writeErr(w, http.StatusConflict, fmt.Sprintf("This only works on Onyx firmware, so it's turned off for the %s.", c.Name))
+		return false
+	}
+	return true
 }
 
 // ---------------------------------------------------------------------------
@@ -296,16 +319,17 @@ func (s *Server) handleApps(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	states, err := readStates(s.be, dev.Serial, s.cat)
+	cat := s.catalogOf(dev.Serial)
+	states, err := readStates(s.be, dev.Serial, cat)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, appsResp{
-		Remove:        views(s.cat.Remove, states),
-		Disable:       views(s.cat.Disable, states),
-		Protected:     views(s.cat.Protected, states),
-		Google:        views(s.cat.Google, states),
+		Remove:        views(cat.Remove, states),
+		Disable:       views(cat.Disable, states),
+		Protected:     views(cat.Protected, states),
+		Google:        views(cat.Google, states),
 		GoogleAccount: s.googleAccount(dev.Serial),
 	})
 }
@@ -317,7 +341,7 @@ type applyResp struct {
 
 // run validates, backs up, then applies changes one by one. Caller holds s.mu.
 func (s *Server) run(w http.ResponseWriter, dev DeviceEntry, changes []Change) {
-	if err := validate(s.cat, changes); err != nil {
+	if err := validate(s.catalogOf(dev.Serial), changes); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -327,7 +351,8 @@ func (s *Server) run(w http.ResponseWriter, dev DeviceEntry, changes []Change) {
 // execute backs up the app list, then applies changes that were already
 // checked. Caller holds s.mu.
 func (s *Server) execute(w http.ResponseWriter, dev DeviceEntry, changes []Change) {
-	states, err := readStates(s.be, dev.Serial, s.cat)
+	cat := s.catalogOf(dev.Serial)
+	states, err := readStates(s.be, dev.Serial, cat)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -349,7 +374,7 @@ func (s *Server) execute(w http.ResponseWriter, dev DeviceEntry, changes []Chang
 	}
 	results := make([]Result, 0, len(changes))
 	for _, ch := range changes {
-		results = append(results, applyChange(s.be, s.cat, dev.Serial, ch))
+		results = append(results, applyChange(s.be, cat, dev.Serial, ch))
 	}
 	writeJSON(w, http.StatusOK, applyResp{Results: results, Backup: backup})
 }
@@ -378,15 +403,16 @@ func (s *Server) handleRestoreAll(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	states, err := readStates(s.be, dev.Serial, s.cat)
+	cat := s.catalogOf(dev.Serial)
+	states, err := readStates(s.be, dev.Serial, cat)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	// Google has its own Bring Google back; Restore all leaves it alone.
 	var changes []Change
-	for _, a := range s.cat.all() {
-		if s.cat.group(a.ID) == groupGoogle {
+	for _, a := range cat.all() {
+		if cat.group(a.ID) == groupGoogle {
 			continue
 		}
 		switch states[a.ID] {
@@ -409,10 +435,10 @@ func (s *Server) handleEnablePlay(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dev, ok := s.readyDevice(w, true)
-	if !ok {
+	if !ok || !s.onyxOnly(w, dev.Serial) {
 		return
 	}
-	states, err := readStates(s.be, dev.Serial, s.cat)
+	states, err := readStates(s.be, dev.Serial, s.catalogOf(dev.Serial))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -552,7 +578,7 @@ func (s *Server) handlePicture(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dev, ok := s.readyDevice(w, true)
-	if !ok {
+	if !ok || !s.onyxOnly(w, dev.Serial) {
 		return
 	}
 	remote := "/sdcard/Pictures/" + name

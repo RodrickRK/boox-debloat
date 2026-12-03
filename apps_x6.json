@@ -1,0 +1,34 @@
+{
+  "model": "X6",
+  "name": "X6 (Boyue)",
+  "remove": [
+    { "id": "com.DeviceTest", "name": "Factory device test", "why": "Screen, button and battery tests used on the production line" },
+    { "id": "com.cghs.stresstest", "name": "Factory stress test", "why": "Reboot and endurance tests from the production line. It keeps running in the background" },
+    { "id": "com.bia.tt", "name": "Pre-installed school app", "why": "Part of the education build, not needed at home" },
+    { "id": "org.koboc.collect.android", "name": "KoBoCollect survey app", "why": "Field-survey forms that come with the education build" },
+    { "id": "com.android.cts.ctsshim", "name": "Android test component", "why": "Only used for Google's compatibility tests" },
+    { "id": "com.android.cts.priv.ctsshim", "name": "Android test component (system)", "why": "Only used for Google's compatibility tests" },
+    { "id": "com.android.bips", "name": "Built-in print service", "why": "Printing isn't used on this e-reader" },
+    { "id": "com.android.musicfx", "name": "Audio equaliser", "why": "Sound effects for the music player" },
+    { "id": "com.android.bluetoothmidiservice", "name": "Bluetooth MIDI", "why": "Connects musical instruments over Bluetooth" },
+    { "id": "com.android.companiondevicemanager", "name": "Companion device pairing", "why": "Pairs smartwatches and similar gadgets" },
+    { "id": "com.android.wallpaperbackup", "name": "Wallpaper backup", "why": "Backs up a home-screen wallpaper, which the X6's home screen doesn't show" },
+    { "id": "com.android.wallpaperpicker", "name": "Wallpaper picker", "why": "The X6's home screen doesn't show a wallpaper. Sleep and power-off pictures are set in Boyue's own settings" },
+    { "id": "com.android.managedprovisioning", "name": "Work profile setup", "why": "Sets the device up for a company or school IT department" }
+  ],
+  "disable": [
+    { "id": "com.android.gallery3d", "name": "Gallery", "why": "Turn off if you don't open pictures on the e-reader" },
+    { "id": "com.android.music", "name": "Music player", "why": "Turn off if you don't play audio files on the e-reader" },
+    { "id": "com.android.browser", "name": "Web browser", "why": "An old browser. Turn off once you've installed another one" },
+    { "id": "com.google.android.tts", "name": "Google Text-to-speech", "why": "Turn off if you don't use read-aloud" }
+  ],
+  "protected": [
+    { "id": "com.boyue.app.byreader", "name": "Boyue reader and home screen", "why": "The home screen, library and reading app. Without it there's nothing to return to" },
+    { "id": "com.boyue.filemanager", "name": "Boyue file manager", "why": "The only way to browse and install app files on the e-reader itself" },
+    { "id": "com.android.settings", "name": "Settings", "why": "Boyue's sleep and power-off pictures and reading settings live here" },
+    { "id": "com.android.systemui", "name": "Status bar", "why": "Holds Boyue's A2 refresh switch and the full-refresh button" },
+    { "id": "com.android.providers.media", "name": "Media index", "why": "The library only sees indexed books" },
+    { "id": "com.android.webview", "name": "Web engine", "why": "The only WebView on the X6" }
+  ],
+  "google": []
+}
