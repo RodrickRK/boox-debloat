@@ -9,6 +9,7 @@ import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { ReadableStream } from "@yume-chan/stream-extra";
 import { mkdirp, snapshot, restore } from "./memfs.js";
+import { withExitCode, parseExit } from "./oldshell.js";
 
 const HOME = "/home/web";
 const KEEP = HOME + "/.config/";
@@ -109,7 +110,17 @@ async function shell(cmd) {
     const r = await sp.spawnWaitText(cmd);
     return { out: r.stdout + r.stderr, code: r.exitCode };
   }
-  return { out: await adb.subprocess.noneProtocol.spawnWaitText(cmd), code: 0 };
+  // Before Android 7: the plain shell service (see oldshell.js).
+  const socket = await adb.createSocket("shell:" + withExitCode(cmd));
+  const decoder = new TextDecoder();
+  let text = "";
+  const reader = socket.readable.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+  }
+  return parseExit(text + decoder.decode());
 }
 
 const shQuote = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
